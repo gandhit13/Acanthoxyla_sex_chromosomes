@@ -1,4 +1,8 @@
 .Rproj.user
+.Rhistory
+.RData
 
-#Datasets for AXW2 X-contig identification
-01_axw2_X_mapping
+# Any log files
+*.log
+*.Rout
+scripts/*/data
