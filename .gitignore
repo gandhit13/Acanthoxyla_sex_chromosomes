@@ -1,16 +1,4 @@
 .Rproj.user
-logs/*
 
-#DATA
-*.bam
-*.bai
-*.fastq
-*.fastq.gz
-*.fq.gz
-*.sam
-*.vcf
-*.vcf.gz
-*.bed.gz
-data/
-results/*.rds
-results/*.RData
+#Datasets for AXW2 X-contig identification
+01_axw2_X_mapping
