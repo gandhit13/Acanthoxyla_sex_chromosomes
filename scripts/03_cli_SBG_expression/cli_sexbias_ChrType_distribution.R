@@ -421,7 +421,51 @@ p_legs_sexbias <- ggplot(legs_sexbias_df, aes(x = category, y = prop, fill = sex
 p_legs_sexbias
 
 
+# Cli sex-bias summary table (legs + gonads) ------------------------------
 
+## 1. Total annotated genes per chromosome type (from Cli bed) ----
+# chrtype_cli: gene_id + ChrType (X = scaffold_2), built from cli_superscf_AGcombined.cds.bed
+total_genes <- chrtype_cli %>%
+  dplyr::count(ChrType, name = "Total genes")
+
+
+## 2. Combine legs and gonads DESeq2 results, add ChrType ----
+z_both <- bind_rows(
+  z_legs   %>% mutate(Tissue = "Legs"),
+  z_gonads %>% mutate(Tissue = "Gonads")
+) %>%
+  mutate(gene_id = str_remove(gene_id, "\\.t\\d+$")) %>%
+  left_join(chrtype_cli, by = "gene_id")
+
+# genes in results with no bed match (excluded from table)
+z_both %>% filter(is.na(ChrType)) %>% dplyr::count(Tissue)
+
+z_both <- z_both %>% filter(!is.na(ChrType))
+
+## 3. Count sex-bias categories per tissue x chromosome ----
+sb_counts <- z_both %>%
+  dplyr::count(Tissue, ChrType, sex_bias) %>%
+  group_by(Tissue, ChrType) %>%
+  mutate(`Expressed genes` = sum(n)) %>%
+  ungroup() %>%
+  pivot_wider(names_from = sex_bias, values_from = n, values_fill = 0)
+
+## 4. Format as "n (%)" of expressed genes ----
+sb_summary <- sb_counts %>%
+  left_join(total_genes, by = "ChrType") %>%
+  mutate(
+    `Male-biased (%)`   = sprintf("%d (%.1f%%)", `male-biased`,   100 * `male-biased`   / `Expressed genes`),
+    `Female-biased (%)` = sprintf("%d (%.1f%%)", `female-biased`, 100 * `female-biased` / `Expressed genes`),
+    `Unbiased (%)`      = sprintf("%d (%.1f%%)", unbiased,        100 * unbiased        / `Expressed genes`)
+  ) %>%
+  select(Tissue, Chromosome = ChrType, `Total genes`, `Expressed genes`,
+         `Male-biased (%)`, `Female-biased (%)`, `Unbiased (%)`) %>%
+  arrange(Tissue, Chromosome)
+
+sb_summary
+
+## 5. Save for Excel ----
+write_csv(sb_summary, "/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression/results_df/cli_sexbias_summary.csv")
 
 
 

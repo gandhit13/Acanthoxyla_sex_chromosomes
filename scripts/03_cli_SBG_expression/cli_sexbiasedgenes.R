@@ -8,7 +8,7 @@ setwd("~/00_nesi_projects/ga02470_nobackup/rnaseq_map/RNAseq_DC")
 
 # Input count matrix ------------------------------------------------------
 
-raw_cli <- read_delim(file = "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/intermediate_df/counts_CLM_CLF-TP.tsv",
+raw_cli <- read_delim(file = "/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression/intermediate_df/counts_CLM_CLF-TP.tsv",
                        delim = "\t", comment = "#")
 
 ## Clean the Chr column
@@ -35,6 +35,7 @@ counts_cli_TP <- counts_cli_TP %>%
 head(counts_cli_TP)
 colnames(counts_cli_TP)
 rownames(counts_cli_TP) %>% head
+
 
 # Input colData -----------------------------------------------------------
 
@@ -270,6 +271,7 @@ write.table(z_gonads, file="./results_df/DEG_MvF_gonads_cli_sexual.tsv", sep = "
 z_gonads %>% filter(sex_bias == "female-biased") %>% nrow() #2409
 z_gonads %>% filter(sex_bias == "male-biased") %>% nrow() #2955
 z_gonads %>% filter(sex_bias == "unbiased") %>% nrow() #11833
+
 
 # Volcano plots for FBG, MBG, UBG --------------------------------------------
 

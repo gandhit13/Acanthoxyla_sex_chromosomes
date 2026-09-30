@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 
-# Usage: Rscript calculateTPM.R counts_CLM_CLF-TP.tsv
+# Usage: Rscript calculateTPM.R counts_CLM_CLF-TP.tsv 
 
 setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/intermediate_df")
 library(dplyr)
@@ -50,4 +50,10 @@ ftr.tpm <- long_df %>%
   pivot_wider(names_from = sample, values_from = tpm)
 
 write.table(ftr.tpm, file=paste0(tag, "_tpm.txt"), sep="\t", row.names=FALSE, quote=FALSE)
+
+
+
+
+
+
 
