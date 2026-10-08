@@ -1,23 +1,4 @@
-# MBG vs UBG expression: data prep, exploration and test models ----
-#
-# Question: are CLI male-biased genes (MBG) expressed in parthenogen females
-# (B subgenome) like CLI females (female-like) or like CLI males (masculinised)?
-#
-# Unbiased genes (UBG) are the baseline. B counts have extra zeros for technical
-# reasons (phasing dropout, lower depth), and these affect MBG and UBG alike.
-# The test is therefore always MBG RELATIVE TO UBG, in each group, compared with
-# CLI females:
-#   [(MBG - UBG) in group] - [(MBG - UBG) in CLI females]
-#   > 0 = MBG shifted towards CLI males (masculinised), ~0 = female-like
-#
-# This script stops at exploration and three test models per tissue:
-#   T1  Gaussian LMM, log2TPM, all values (zeros included)
-#   T2  Gaussian LMM, log2TPM, detected values only (count > 0)
-#   T3  Binomial GLMM, detected (count > 0) yes/no. CLI males are left out:
-#       MBGs are detected in (almost) every CLI male replicate, so that group
-#       cannot be estimated (complete separation).
-# ChrType is left out of the test models (few X MBGs in legs, none in gonads).
-
+# Expression of UBG, MBG, FBG on X vs autosomes
 
 # 1. Setup ---------------------------------------------------------------------
 
@@ -27,6 +8,8 @@ library(emmeans)
 library(DHARMa)
 library(patchwork)
 library(writexl)
+library(glmmTMB)
+library(car)
 
 ## Paths ----
 COUNT_DIR  <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts"
@@ -43,13 +26,10 @@ dir.create(EX_DIR, showWarnings = FALSE, recursive = TRUE)
 dir.create(TM_DIR, showWarnings = FALSE, recursive = TRUE)
 
 ## Settings ----
-emm_options(lmer.df = "asymptotic")        # fast emmeans df
-ctrl  <- lmerControl(calc.derivs = FALSE)  # speed-up for large crossed models
-gctrl <- glmerControl(calc.derivs = FALSE)
-
-TPM_MIN <- 1    # OG kept if mean TPM over CLI samples (both sexes) >= TPM_MIN
-PSEUDO  <- 0.5  # pseudocount for log2
-N_UBG   <- 2000 # UBG OGs subsampled per tissue for the test models (speed)
+emm_options(lmer.df = "asymptotic")  # fast emmeans df
+TPM_MIN <- 1    # OG kept if mean TPM >= TPM_MIN
+PSEUDO  <- 1  # pseudocount for log2
+N_UBG   <- 2000 # UBG OGs subsampled per tissue for the test models
 
 group_order      <- c("cli_female", "cli_male", "AXG", "AXP_WB", "AXI_WB", "AXI_PG") # ref first
 pop_order        <- c("AXG", "AXP_WB", "AXI_WB", "AXI_PG")
@@ -83,17 +63,21 @@ clean_one_file_vcf <- function(f) {
     )
 }
 
+# 2. Inputs -------------------------------------------------------------------- 
 
-# 2. Inputs --------------------------------------------------------------------
-
-## a. Ortholog table: single-copy in CLI and every B haplotype ----
+## a. Ortholog table ----
 og_tab <- read_tsv(OG_TABLE, col_types = cols(.default = "c")) %>%
   dplyr::select(Orthogroup, cli, axg_B, axp_B, axi_B1)
 
+head(og_tab)
+dim(og_tab) #12,690 SCO between cli, axg_B, axp_B, axi_B1
+
+# keep one gene ID per OG, and remove .t1 suffixes to gene IDs
 og_sc <- og_tab %>%
   filter(if_all(-Orthogroup, ~ !is.na(.x) & .x != "" & !str_detect(.x, ","))) %>%
   mutate(across(-Orthogroup, ~ str_remove(str_trim(.x), "\\.t\\d+$")))
 
+head(og_sc)
 nrow(og_tab) #12690
 nrow(og_sc) #12690
 
@@ -106,14 +90,18 @@ og_genes <- bind_rows(
   og_sc %>% transmute(OG = Orthogroup, population = "AXI_PG", gene_id = axi_B1)
 )
 
-## b. CLI sex bias (DESeq2 CLI males vs females) ----
+og_genes %>% group_by(population) %>% count()
+
+
+## b. CLI MvF sex bias results from DESeq2  ----
 deg <- bind_rows(
   read_tsv(file.path(DEG_DIR, "DEG_MvF_legs_cli_sexual.tsv"),   col_types = cols()) %>% mutate(tissue = "legs"),
   read_tsv(file.path(DEG_DIR, "DEG_MvF_gonads_cli_sexual.tsv"), col_types = cols()) %>% mutate(tissue = "gonads")
 ) %>%
   transmute(tissue, cli_gene = str_remove(gene_id, "\\.t\\d+$"), sex_bias)
 
-deg %>% dplyr::count(tissue, sex_bias)
+deg %>% dplyr::count(tissue, sex_bias) #counting n of sex-biased and unbiased genes per tissue
+
 
 ## c. Counts ----
 cli_counts <- clean_one_file_vcf(CLI_COUNTS) %>%
@@ -152,7 +140,11 @@ counts_long <- bind_rows(
   mutate(Geneid = str_remove(Geneid, "\\.t\\d+$"),
          Length = as.numeric(Length))
 
-## d. Keep ogset2 single-copy genes present in all 5 count tables ----
+head(counts_long)
+counts_long %>% group_by(population) %>% summarise(n())
+
+
+# d. Keep ogset2 single-copy genes present in all 5 count tables ----
 counts_og <- counts_long %>%
   inner_join(og_genes, by = c("population", "Geneid" = "gene_id"))
 
@@ -161,7 +153,9 @@ og_complete <- counts_og %>%
   dplyr::count(OG) %>%
   filter(n == 5) %>%
   pull(OG)
+
 length(og_complete) #10752
+head(og_complete)
 
 
 # 3. Sample metadata -----------------------------------------------------------
@@ -202,11 +196,16 @@ og_chr <- counts_og %>%
 
 og_chr %>% dplyr::count(ChrType_cli, concordant)
 og_keep <- og_chr %>% filter(concordant) %>% pull(OG)
+head(og_keep)
+length(og_keep)
 
 
 # 5. TPM -----------------------------------------------------------------------
-# Per sample, over ALL kept OGs, each genome with its own gene lengths
 
+# Counts table per sample, contains gene length information
+head(counts_og)
+
+# Calculating TPM per sample, over all OGs, each genome with its own gene lengths
 tpm_og <- counts_og %>%
   filter(OG %in% og_keep) %>%
   inner_join(samples %>% filter(!is.na(tissue)), by = c("population", "sample")) %>%
@@ -214,193 +213,136 @@ tpm_og <- counts_og %>%
   mutate(rate = cnt / Length,
          tpm  = rate / sum(rate) * 1e6) %>%
   ungroup() %>%
-  # calculate log2TPM adding pseudocount of 0.5
+  # calculate log2TPM adding pseudocount of 1
   mutate(log2tpm  = log2(tpm + PSEUDO),
          detected = as.integer(cnt > 0))
 
-
-# 6. MBG + UBG data ------------------------------------------------------------
-
-## a. Add CLI sex bias; keep MBG and UBG only ----
-dat_all <- tpm_og %>%
-  inner_join(og_sc %>% transmute(OG = Orthogroup, cli_gene = cli), by = "OG") %>%
-  inner_join(og_chr %>% dplyr::select(OG, ChrType), by = "OG") %>%
-  inner_join(deg, by = c("tissue", "cli_gene")) %>%
-  filter(sex_bias %in% c("unbiased", "male-biased"))
-
-## b. Expression filter: CLI only (both sexes) ----
-# Not filtering on B expression: that would remove MBGs that are low in
-# parthenogens, i.e. exactly the female-like ones.
-og_cli_expr <- dat_all %>%
-  filter(population == "CLI") %>%
-  group_by(tissue, OG) %>%
-  summarise(cli_mean_tpm = mean(tpm), .groups = "drop")
-
-dat <- dat_all %>%
-  semi_join(og_cli_expr %>% filter(cli_mean_tpm >= TPM_MIN), by = c("tissue", "OG")) %>%
-  mutate(sex_bias   = factor(sex_bias, levels = c("unbiased", "male-biased")), # ref = UBG
-         group      = factor(group, levels = group_order),                    # ref = cli_female
-         comparison = factor(comparison, levels = comparison_order),
-         ChrType    = factor(ChrType, levels = c("Autosomes", "X")),
-         tissue     = factor(tissue, levels = c("legs", "gonads")),
-         OG         = factor(OG),
-         sample     = factor(sample))
-
-dim(dat)
+head(tpm_og)
+str(tpm_og)
 
 
-# 7. Explore -------------------------------------------------------------------
+# 6. Mean TPM per OG x group x tissue ------------------------------------------
 
-## a. Design ----
-dat %>% distinct(tissue, OG, sex_bias, ChrType) %>% dplyr::count(tissue, sex_bias, ChrType)
-dat %>% distinct(tissue, sample, group) %>% dplyr::count(tissue, group)
-
-## b. Zeros: MBG vs UBG ----
-# UBG zeros in B (vs ~5% in CLI) = technical dropout.
-# MBG zeros above the UBG level in the same group = MBGs switched off.
-zero_tab <-dat %>%
-  group_by(tissue, ChrType, group, sex_bias) %>%
-  summarise(prop_zero = mean(cnt == 0), n_OG = n_distinct(OG), .groups = "drop") %>%
-  pivot_wider(names_from = sex_bias, values_from = c(prop_zero, n_OG)) %>%
-  print(n = Inf)
-
-zero_tab
-#write_csv(zero_tab, file.path(EX_DIR, "zeros_MBG_vs_UBG.csv"))
-
-## c. Per-OG x group summaries (replicate means) ----
-og_group <- dat %>%
-  group_by(tissue, OG, sex_bias, ChrType, group, comparison) %>%
-  # detected-only mean first: summarise() overwrites log2tpm in order
-  summarise(log2tpm_det   = mean(log2tpm[detected == 1]),           # detected only (NaN if none)
-            log2tpm       = mean(log2tpm),                          # zeros included
-            prop_detected = mean(detected),
+tpm_mean <- tpm_og %>%
+  group_by(tissue, group, OG) %>%
+  summarise(mean_tpm   = mean(tpm),
+            n_reps     = n(),
+            n_detected = sum(detected),   # replicates with count > 0
             .groups = "drop")
 
-# CLI female and CLI male level of each OG (reference axes)
-og_ref <- og_group %>%
-  filter(group %in% c("cli_female", "cli_male")) %>%
-  dplyr::select(tissue, OG, group, log2tpm) %>%
-  pivot_wider(names_from = group, values_from = log2tpm, names_prefix = "ref_")
+head(tpm_mean)
 
-og_group <- og_group %>% left_join(og_ref, by = c("tissue", "OG"))
 
-## d. Detection vs CLI-female expression (key check) ----
-# B dropout is stronger for low-expressed genes. MBGs are low in females, so a
-# fair comparison holds female expression fixed: at the same CLI-female level,
-# MBG detection ABOVE UBG detection = masculinised; overlapping = female-like.
-det_curve <- og_group %>%
-  mutate(cliF_bin = cut(ref_cli_female, breaks = c(-Inf, -0.99, 0, 1, 2, 3, 4, 5, 6, 8, Inf))) %>%
-  group_by(tissue, group, sex_bias, cliF_bin) %>%
-  summarise(prop_detected = mean(prop_detected), n_OG = n(), .groups = "drop") %>%
-  filter(n_OG >= 10)
-det_curve
+# 7. log2TPM -------------------------------------------------------------------
+# log2 of the replicate-mean TPM; PSEUDO = 1 so TPM = 0 -> log2TPM = 0
 
-p_det <- ggplot(det_curve, aes(cliF_bin, prop_detected, colour = sex_bias, group = sex_bias)) +
-  geom_line() + geom_point(aes(size = n_OG)) +
-  scale_colour_manual(values = sb_cols) +
-  scale_size_area(max_size = 3) +
-  scale_y_continuous(labels = scales::percent) +
-  facet_grid(tissue ~ group) +
-  labs(x = "CLI female log2(TPM + 0.5), binned", y = "Replicates with count > 0", colour = NULL,
-       caption = "Bins with >= 10 OGs. Lowest bin = zero in all CLI female replicates") +
-  theme_bw(base_size = 11) + theme(axis.text.x = element_text(angle = 60, hjust = 1, size = 7))
-p_det
-#ggsave(file.path(EX_DIR, "detection_vs_cli_female_expression.png"), p_det, width = 14, height = 6, dpi = 300)
+tpm_mean <- tpm_mean %>%
+  mutate(log2tpm = log2(mean_tpm + PSEUDO))
 
-## e. Level vs CLI-female level (detected values), binned ----
-level_curve <- og_group %>%
-  filter(!is.nan(log2tpm_det), group != "cli_female") %>%
-  mutate(cliF_bin = cut(ref_cli_female, breaks = c(-Inf, -0.99, 0, 1, 2, 3, 4, 5, 6, 8, Inf))) %>%
-  group_by(tissue, group, sex_bias, cliF_bin) %>%
-  summarise(median = median(log2tpm_det),
-            q25    = quantile(log2tpm_det, 0.25),
-            q75    = quantile(log2tpm_det, 0.75),
-            n_OG   = n(), .groups = "drop") %>%
-  filter(n_OG >= 10)
+head(tpm_mean)
+summary(tpm_mean$log2tpm)
 
-p_level <- ggplot(level_curve, aes(cliF_bin, median, colour = sex_bias, group = sex_bias)) +
-  geom_linerange(aes(ymin = q25, ymax = q75), position = position_dodge(width = 0.4)) +
-  geom_line(position = position_dodge(width = 0.4)) +
-  geom_point(aes(size = n_OG), position = position_dodge(width = 0.4)) +
-  scale_colour_manual(values = sb_cols) +
-  scale_size_area(max_size = 3) +
-  facet_grid(tissue ~ group) +
-  labs(x = "CLI female log2(TPM + 0.5), binned", y = "Group log2TPM, detected only (median, IQR)", colour = NULL) +
-  theme_bw(base_size = 11) + theme(axis.text.x = element_text(angle = 60, hjust = 1, size = 7))
-p_level
-#ggsave(file.path(EX_DIR, "level_vs_cli_female_expression.png"), p_level, width = 14, height = 6, dpi = 300)
 
-## h. Replicate noise vs expression (detected values), binned ----
-mv_curve <- dat %>%
-  filter(detected == 1) %>%
-  group_by(tissue, OG, group) %>%
-  filter(n() >= 2) %>%
-  summarise(mean = mean(log2tpm), sd = sd(log2tpm), .groups = "drop") %>%
-  mutate(mean_bin = cut(mean, breaks = seq(-1, 17, 1))) %>%
-  group_by(tissue, group, mean_bin) %>%
-  summarise(median_sd = median(sd), n = n(), .groups = "drop") %>%
-  filter(n >= 20)
+# 8. Add CLI sex-bias labels and X/autosome ------------------------------------
 
-p_mv <- ggplot(mv_curve, aes(mean_bin, median_sd, colour = group, group = group)) +
-  geom_line() + geom_point(size = 1) +
-  facet_wrap(~ tissue) +
-  labs(x = "Mean log2TPM (detected), binned", y = "Median SD across replicates") +
-  theme_bw(base_size = 11) + theme(axis.text.x = element_text(angle = 60, hjust = 1, size = 7))
-p_mv
-#ggsave(file.path(EX_DIR, "mean_sd_detected.png"), p_mv, width = 10, height = 4.5, dpi = 300)
+dat_mean <- tpm_mean %>%
+  inner_join(og_sc %>% transmute(OG = Orthogroup, cli_gene = cli), by = "OG") %>%
+  inner_join(og_chr %>% dplyr::select(OG, ChrType), by = "OG") %>%
+  inner_join(deg, by = c("tissue", "cli_gene")) %>%   # MBG / FBG / UBG per tissue
+  mutate(group = factor(group, levels = c("cli_male", "cli_female", "AXG", "AXP_WB", "AXI_WB", "AXI_PG")))
 
-## f. Response distribution: all values vs detected only ----
-p_hist_all <- ggplot(dat, aes(log2tpm, fill = sex_bias)) +
-  geom_histogram(bins = 60, position = "identity", alpha = 0.6) +
-  scale_fill_manual(values = sb_cols) +
-  facet_grid(group ~ tissue, scales = "free_y") +
-  labs(x = "log2(TPM + 0.5), all values", y = "Count", fill = NULL) +
-  theme_bw(base_size = 10)
+dat_mean %>% distinct(tissue, OG, sex_bias, ChrType) %>% dplyr::count(tissue, sex_bias, ChrType)
 
-p_hist_det <- ggplot(filter(dat, detected == 1), aes(log2tpm, fill = sex_bias)) +
-  geom_histogram(bins = 60, position = "identity", alpha = 0.6) +
-  scale_fill_manual(values = sb_cols) +
-  facet_grid(group ~ tissue, scales = "free_y") +
-  labs(x = "log2(TPM + 0.5), detected only", y = "Count", fill = NULL) +
-  theme_bw(base_size = 10)
 
-p_hist <- (p_hist_all | p_hist_det) + plot_layout(guides = "collect") & theme(legend.position = "bottom")
-p_hist
-#ggsave(file.path(EX_DIR, "log2tpm_histograms_all_vs_detected.png"), p_hist, width = 12, height = 10, dpi = 300)
+## Explore data ----------------------------------------------------------------
 
-## g. Parker-style: change vs CLI females, MBG vs UBG ----
-delta <- og_group %>%
-  filter(group != "cli_female") %>%
-  mutate(delta_vs_F = log2tpm - ref_cli_female)
+# Gonads
+ggplot(filter(dat_mean, tissue == "gonads"), aes(log2tpm)) +
+  geom_histogram(bins = 40) +
+  facet_grid(sex_bias + ChrType ~ group, scales = "free_y") +
+  labs(title = "Gonads", x = "log2(mean TPM + 1)", y = "Count") +
+  theme_bw()
 
-p_delta <- ggplot(delta, aes(group, delta_vs_F, fill = sex_bias)) +
-  geom_hline(yintercept = 0, linetype = 2) +
-  geom_boxplot(outlier.shape = NA) +
-  scale_fill_manual(values = sb_cols) +
-  coord_cartesian(ylim = quantile(delta$delta_vs_F, c(0.02, 0.98), na.rm = TRUE)) +
-  facet_wrap(~ tissue) +
-  labs(x = NULL, y = "log2TPM(group) - log2TPM(CLI female), per OG", fill = NULL,
-       caption = "Replicate means incl. zeros; outliers not shown") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-p_delta
-#ggsave(file.path(EX_DIR, "delta_vs_cli_female_MBG_UBG.png"), p_delta, width = 10, height = 4.5, dpi = 300)
+# Legs
+ggplot(filter(dat_mean, tissue == "legs"), aes(log2tpm)) +
+  geom_histogram(bins = 40) +
+  facet_grid(sex_bias + ChrType ~ group, scales = "free_y") +
+  labs(title = "Legs", x = "log2(mean TPM + 1)", y = "Count") +
+  theme_bw()
 
-# Wilcoxon: is the MBG shift different from the UBG shift? (descriptive, per group)
-wilcox_tab <- delta %>%
-  group_by(tissue, group) %>%
-  summarise(median_UBG = median(delta_vs_F[sex_bias == "unbiased"]),
-            median_MBG = median(delta_vs_F[sex_bias == "male-biased"]),
-            p          = wilcox.test(delta_vs_F[sex_bias == "male-biased"],
-                                     delta_vs_F[sex_bias == "unbiased"])$p.value,
+# MBG only
+ggplot(filter(dat_mean, sex_bias == "male-biased"), aes(log2tpm)) +
+  geom_histogram(bins = 50) +
+  facet_grid(tissue + ChrType ~ group, scales = "free_y") +
+  labs(title = "MBG", x = "log2(mean TPM + 1)", y = "Count") +
+  theme_bw()
+
+
+# 9. Gonadal MBG on X ----------------------------------------------------------
+
+# Subset to gonad X: MBG + UBG (reference)
+mbg_ubg_x <- dat_mean %>%
+  filter(sex_bias %in% c("male-biased", "unbiased"), ChrType == "X", tissue == "gonads") %>%
+  mutate(sex_bias   = factor(sex_bias, levels = c("unbiased", "male-biased"), labels = c("UBG", "MBG")),
+         group      = factor(group, levels = c("cli_male", "cli_female", "AXG", "AXP_WB", "AXI_WB", "AXI_PG")),
+         comparison = case_when(group == "cli_male"   ~ "male_sexual",
+                                group == "cli_female" ~ "female_sexual",
+                                TRUE                  ~ "female_asexual"),
+         comparison = factor(comparison, levels = c("male_sexual", "female_sexual", "female_asexual")),
+         OG         = factor(OG))
+
+mbg_ubg_x %>% distinct(OG, sex_bias) %>% dplyr::count(sex_bias)   # 17 MBG, ~141 UBG
+str(mbg_ubg_x)
+
+# Look at the data
+mbg_ubg_x %>%
+  group_by(group, sex_bias) %>%
+  summarise(n_OG         = n(),
+            n_zero       = sum(mean_tpm == 0),
+            mean_log2tpm = round(mean(log2tpm), 2),
             .groups = "drop") %>%
-  mutate(MBG_minus_UBG = median_MBG - median_UBG,
-         padj          = p.adjust(p, method = "BH"))
-wilcox_tab
-#write_csv(wilcox_tab, file.path(EX_DIR, "wilcoxon_delta_MBG_vs_UBG.csv"))
+  print(n = Inf)
+
+# Save to share
+write_csv(mbg_ubg_x, file.path(EX_DIR, "MBG_UBG_X_mean_tpm.csv"))
+
+# Histogram
+ggplot(mbg_ubg_x, aes(log2tpm)) +
+  geom_histogram(bins = 30) +
+  facet_grid(sex_bias ~ group, scales = "free_y") +
+  labs(title = "Gonads, X", x = "log2(mean TPM + 1)", y = "Count") +
+  theme_bw()
+
+# 10. Model: zero-inflated log2TPM, gonadal MBG on X relative to UBG -----------
+
+# AXI_WB removed: all 17 MBG are zero -> no expressed MBG to estimate. Report as 17/17 silenced.
+mbg_ubg_x_pop <- mbg_ubg_x %>%
+  filter(group != "AXI_WB") %>%
+  droplevels()
+
+# Model with AXI_WB
+mod_zig <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias * group,
+                   family = gaussian, data = mbg_ubg_x)
+summary(mod_zig)
+# Shows NaN for everything with AXI_WB included
+
+
+# Model without AXI_WB
+mod_zig2 <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias * group,
+                   family = gaussian, data = mbg_ubg_x_pop)
+summary(mod_zig2)
+# Model convergence problem for some reason
 
 
 
 
+
+
+
+
+
+
+# GGBETWEENSTATSPLOT -----------------------------------------------------------
 
 
 # Figure: gonadal X-linked MBGs ----
@@ -532,10 +474,14 @@ ggsave(file.path(EX_DIR, "MBG_legs_auto_X.pdf"), p_legs_mbg, width = 16, height 
 
 
 
+# JM
+dat_male <- dat %>% filter(ChrType == "X")
 
-
-
-
+library(glmmTMB)
+mod1 <- glmmTMB(log2tpm ~ sex_bias*population + (1|OG), ziformula=~1, data = dat_male)
+summary(mod1)
+Anova(mod1)
+emmeans()
 
 
 

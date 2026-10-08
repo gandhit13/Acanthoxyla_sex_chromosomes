@@ -210,7 +210,7 @@ dat_all %>%
   dplyr::summarise(B_zero   = sum(mean_B   < EXPR_MIN),
                    cli_zero = sum(mean_cli < EXPR_MIN),
                    both     = sum(mean_B < EXPR_MIN & mean_cli < EXPR_MIN))
-# 2744 observations B-zero, 5 cli-zero: the asymmetry is expected, because B
+# 3333 observations B-zero, 5 cli-zero: the asymmetry is expected, because B
 # counts are haplotype-specific (a subset of reads) while Cli counts are whole-genome
 
 dat <- dat_all %>%
@@ -243,7 +243,7 @@ dim(dat_ovary) #19504 x 17
 
 # How many genes survive in each cell?
 dat %>% dplyr::count(tissue, sex_bias, ChrType, population)
-
+head(dat)
 
 # 5. Explore -------------------------------------------------------------------
 
@@ -622,6 +622,20 @@ m8_ovary_nolbm <- lmer(lfc ~ sex_bias + ChrType + population +
 m9_ovary_nolbm <- lmer(lfc ~ sex_bias + ChrType + population +
                          sex_bias:ChrType + ChrType:population + (1 | OG), data = dat_ovary)
 
+
+res <- simulateResiduals(m4_ovary_nolbm)
+plot(res)
+str(res)
+fit.res <- res$fittedResiduals
+scale.res <- res$scaledResiduals
+dim(dat_ovary)
+boxplot(fit.res~dat_ovary$sex_bias)
+boxplot(fit.res~dat_ovary$ChrType)
+boxplot(fit.res~dat_ovary$population)
+boxplot(scale.res~dat_ovary$sex_bias)
+boxplot(scale.res~dat_ovary$ChrType)
+boxplot(scale.res~dat_ovary$population)
+
 # LRT no lbm
 car::Anova(m1_ovary_nolbm, type = 2)
 car::Anova(m2_ovary_nolbm, type = 2)
@@ -701,182 +715,6 @@ fig_raw_ovary
 
 
 
-# m4_ovary (discontinued) -------------------------------------------------------------------
-
-summary(m4_ovary)
-car::Anova(m4_ovary, type = 2)
-icc(m4_ovary)
-r2(m4_ovary)
-
-pdf(file.path(OV_DIR, "m4_diagnostics.pdf"), width = 10, height = 12)
-print(check_model(m4_ovary))
-dev.off()
-
-check_collinearity(m4_ovary)     # VIFs inflated by the interaction terms
-
-res_m4_ov <- simulateResiduals(m4_ovary, n = 250)
-pdf(file.path(OV_DIR, "m4_dharma.pdf"), width = 8, height = 6)
-plot(res_m4_ov)
-plotResiduals(res_m4_ov, form = dat_ovary$sex_bias)
-plotResiduals(res_m4_ov, form = dat_ovary$ChrType)
-plotResiduals(res_m4_ov, form = dat_ovary$population)
-dev.off()
-
-# emmeans contrasts, averaged over populations 
-# sex bias within each chromosome type (the masculinisation / feminisation test)
-em_m4_ov  <- emmeans(m4_ovary, ~ sex_bias | ChrType)
-em_m4_ov
-con_m4_ov <- contrast(em_m4_ov, "trt.vs.ctrl")
-summary(con_m4_ov, infer = TRUE)
-
-# X vs autosomes within each sex-bias class
-con_m4_ov_chr <- pairs(emmeans(m4_ovary, ~ ChrType | sex_bias))
-summary(con_m4_ov_chr, infer = TRUE)
-
-# interaction contrast: (biased - unbiased) on autosomes vs X
-con_m4_ov_int <- contrast(emmeans(m4_ovary, ~ sex_bias * ChrType),
-                          interaction = c("trt.vs.ctrl", "pairwise"))
-summary(con_m4_ov_int, infer = TRUE)
-
-# sex bias averaged over chromosomes
-con_m4_ov_sb <- contrast(emmeans(m4_ovary, ~ sex_bias), "trt.vs.ctrl")
-summary(con_m4_ov_sb, infer = TRUE)
-
-# contrasts within each population
-con_m4_ov_pop <- contrast(emmeans(m4_ovary, ~ sex_bias | population), "trt.vs.ctrl")
-summary(con_m4_ov_pop, infer = TRUE)
-
-# same, split by chromosome type as well
-con_m4_ov_pop_chr <- contrast(emmeans(m4_ovary, ~ sex_bias | ChrType * population), "trt.vs.ctrl")
-summary(con_m4_ov_pop_chr, infer = TRUE)
-
-# does the sex-bias effect differ between populations? (the sex_bias:population term)
-con_m4_ov_sbpop <- contrast(emmeans(m4_ovary, ~ sex_bias * population),
-                            interaction = c("trt.vs.ctrl", "pairwise"))
-summary(con_m4_ov_sbpop, infer = TRUE)
-
-# compiled tables for Excel
-contrast_table_m4_ov <- bind_rows(
-  compile_contrasts(con_m4_ov,         "m4_ovary", "~ sex_bias | ChrType",                  NA),
-  compile_contrasts(con_m4_ov_int,     "m4_ovary", "~ sex_bias * ChrType (interaction)",    "averaged over populations"),
-  compile_contrasts(con_m4_ov_pop,     "m4_ovary", "~ sex_bias | population",               NA),
-  compile_contrasts(con_m4_ov_chr,     "m4_ovary", "~ ChrType | sex_bias",                  NA),
-  compile_contrasts(con_m4_ov_sb,      "m4_ovary", "~ sex_bias",                            "A + X"),
-  compile_contrasts(con_m4_ov_pop_chr, "m4_ovary", "~ sex_bias | ChrType * population",     NA),
-  compile_contrasts(con_m4_ov_sbpop,   "m4_ovary", "~ sex_bias * population (interaction)", NA)
-) %>%
-  dplyr::transmute(Tissue = "Gonads", Model, Comparison, `Pairwise contrast`, Group,
-                   `Estimate (log2 diff)` = Estimate_log2, SE, `Z ratio`,
-                   `P (adjusted)` = P_formatted, Significant, Adjustment)
-contrast_table_m4_ov
-
-em_df_m4_ov <- as.data.frame(summary(em_m4_ov, infer = TRUE)) %>%
-  tibble::as_tibble() %>%
-  dplyr::filter(!is.na(emmean))
-
-em_table_m4_ov <- em_df_m4_ov %>%
-  dplyr::transmute(Tissue = "Gonads", Model = "m4_ovary", sex_bias, ChrType,
-                   `Estimated log2FC` = round(emmean, 3), SE = round(SE, 3),
-                   `95% CI` = paste0("[", round(asymp.LCL, 3), ", ", round(asymp.UCL, 3), "]"))
-em_table_m4_ov
-
-writexl::write_xlsx(list(model_fit = fit_m4_ov, anova_typeII = anova_m4_ov,
-                         estimated_means = em_table_m4_ov, contrasts = contrast_table_m4_ov),
-                    file.path(OV_DIR, "m4_anova_emmeans_contrasts.xlsx"))
-
-# plots
-# estimated means; a line is drawn only where all three classes exist
-# (an unbroken gonad X line would imply a male-biased X value that does not exist)
-fig_m4_ov_means <- ggplot(em_df_m4_ov, aes(sex_bias, emmean, colour = ChrType, group = ChrType)) +
-  geom_hline(yintercept = 0, linetype = 2, colour = "grey40") +
-  geom_line(data = em_df_m4_ov %>% dplyr::group_by(ChrType) %>% dplyr::filter(dplyr::n() == 3),
-            position = position_dodge(width = 0.3)) +
-  geom_point(position = position_dodge(width = 0.3), size = 2.5) +
-  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.12,
-                position = position_dodge(width = 0.3)) +
-  scale_colour_manual(values = chr_cols) +
-  scale_y_continuous(breaks = scales::pretty_breaks(n = 8)) +
-  labs(x = NULL, y = "Estimated log2FC (parthenogen B vs Cli)", colour = NULL,
-       title = "Gonads (m4_ovary)",
-       caption = "No male-biased X-linked genes in gonads") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-fig_m4_ov_means
-ggsave(file.path(OV_DIR, "m4_estimated_means.png"), fig_m4_ov_means,
-       width = 6, height = 4.5, dpi = 300)
-
-# observed + model estimates side by side
-obs_ovary <- dat_ovary %>%
-  dplyr::group_by(sex_bias, ChrType) %>%
-  dplyr::summarise(n = dplyr::n(), mean = mean(lfc), se = sd(lfc) / sqrt(n),
-                   lower = mean - 1.96 * se, upper = mean + 1.96 * se,
-                   .groups = "drop")
-obs_ovary
-
-# shared y-axis so the panels are directly comparable
-ylim_ovary <- range(c(obs_ovary$lower, obs_ovary$upper,
-                      em_df_m4_ov$asymp.LCL, em_df_m4_ov$asymp.UCL))
-
-# observed means; a line is drawn only where all three classes exist
-fig_obs_ovary <- ggplot(obs_ovary, aes(sex_bias, mean, colour = ChrType, group = ChrType)) +
-  geom_hline(yintercept = 0, linetype = 2, colour = "grey40") +
-  geom_line(data = obs_ovary %>% dplyr::group_by(ChrType) %>% dplyr::filter(dplyr::n() == 3),
-            position = position_dodge(width = 0.3)) +
-  geom_point(position = position_dodge(width = 0.3), size = 2.5, shape = 18) +
-  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.12,
-                position = position_dodge(width = 0.3)) +
-  geom_text(aes(y = upper, label = paste0("n=", n)), vjust = -0.6, size = 3,
-            position = position_dodge(width = 0.3), show.legend = FALSE) +
-  scale_colour_manual(values = chr_cols) +
-  coord_cartesian(ylim = c(-1,1)) +
-  labs(x = NULL, y = "Mean log2FC (parthenogen B vs Cli)", colour = NULL,
-       title = "Gonads: observed means (95% CI)") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-fig_obs_ovary
-
-# observed + model estimates side by side, same y-axis
-fig_m4_ov_raw_est <- (fig_obs_ovary + (fig_m4_ov_means + coord_cartesian(ylim = ylim_ovary))) +
-  patchwork::plot_layout(guides = "collect") & theme(legend.position = "bottom")
-
-fig_m4_ov_raw_est
-ggsave(file.path(OV_DIR, "m4_observed_and_estimated.png"), fig_m4_ov_raw_est,
-       width = 11, height = 4.5, dpi = 300)
-
-
-# contrasts vs unbiased, per population and chromosome (forest)
-# contrast labels look like "(male-biased) - unbiased", so allow the bracket
-forest_m4_ov <- as.data.frame(summary(con_m4_ov_pop_chr, infer = TRUE)) %>%
-  tibble::as_tibble() %>%
-  dplyr::filter(!is.na(estimate)) %>%
-  dplyr::mutate(
-    sex_bias = dplyr::case_when(
-      grepl("^\\(?male-biased",   contrast) ~ "male-biased",
-      grepl("^\\(?female-biased", contrast) ~ "female-biased"),
-    sex_bias = factor(sex_bias, levels = c("male-biased", "female-biased")),
-    stars = dplyr::case_when(
-      p.value < 0.001 ~ "***",
-      p.value < 0.01  ~ "**",
-      p.value < 0.05  ~ "*",
-      TRUE            ~ "ns")
-  )
-
-fig_m4_ov_forest <- ggplot(forest_m4_ov, aes(estimate, population, colour = sex_bias)) +
-  geom_vline(xintercept = 0, linetype = 2) +
-  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL), position = position_dodge(width = 0.6)) +
-  geom_text(aes(x = asymp.UCL, label = stars), position = position_dodge(width = 0.6),
-            hjust = -0.3, size = 3.5, show.legend = FALSE) +
-  scale_colour_manual(values = sb_cols[c("male-biased", "female-biased")],
-                      labels = c("male-biased"   = "(male-biased) - unbiased",
-                                 "female-biased" = "(female-biased) - unbiased")) +
-  scale_x_continuous(expand = expansion(mult = c(0.05, 0.15))) +
-  facet_wrap(~ ChrType, scales = "free_x") +
-  labs(x = "Difference in log2FC vs unbiased genes", y = NULL, colour = NULL,
-       title = "Gonads (m4_ovary)") +
-  theme_bw(base_size = 12) + theme(legend.position = "bottom")
-fig_m4_ov_forest
-ggsave(file.path(OV_DIR, "m4_contrasts_population_sexbias_chr.png"), fig_m4_ov_forest,
-       width = 10, height = 4.5, dpi = 300)
-
-
 # m4_ovary_nolbm --------------------------------------------------------------
 
 summary(m4_ovary_nolbm)
@@ -900,11 +738,26 @@ dev.off()
 
 
 # emmeans contrasts, averaged over populations
-# sex bias within each chromosome type (the masculinisation / feminisation test)
+# sex bias within each chromosome type ( masculinisation / feminisation )
 em_m4n_ov  <- emmeans(m4_ovary_nolbm, ~ sex_bias | ChrType)
 em_m4n_ov
 con_m4n_ov <- contrast(em_m4n_ov, "trt.vs.ctrl")
 summary(con_m4n_ov, infer = TRUE)
+Anova(m4_ovary_nolbm)
+
+
+#JM
+em_m4n_ov.sex_bias  <- emmeans(m4_ovary_nolbm, specs=pairwise~ sex_bias|population,
+                               infer=TRUE)
+em_m4n_ov.sex_bias 
+
+em_m4n_ov.sex_bias2  <- emmeans(m4_ovary_nolbm, specs=pairwise~ sex_bias|(population*ChrType),
+                               infer=TRUE)
+em_m4n_ov.sex_bias2
+
+em_m4n_ov.pop  <- emmeans(m4_ovary_nolbm, specs=pairwise~population|(sex_bias*ChrType),
+                                infer=TRUE)
+em_m4n_ov.pop
 
 # X vs autosomes within each sex-bias class
 con_m4n_ov_chr <- pairs(emmeans(m4_ovary_nolbm, ~ ChrType | sex_bias))
@@ -1003,7 +856,8 @@ fig_m4n_ov_means <- ggplot(em_df_m4n_ov, aes(sex_bias, emmean, colour = ChrType,
        caption = "No male-biased X-linked genes in gonads") +
   theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
 fig_m4n_ov_means
-ggsave(file.path(OV_DIR, "m4_nolbm_estimated_means.png"), fig_m4n_ov_means, width = 6, height = 4.5, dpi = 300)
+ggsave(file.path(OV_DIR, "m4_nolbm_estimated_means.pdf"), 
+       fig_m4n_ov_means, width = 6, height = 4.5, dpi = 300)
 
 
 # observed + model estimates side by side
@@ -1037,9 +891,6 @@ fig_m4n_ov_raw_est <- (fig_obs_ovary_n + (fig_m4n_ov_means + coord_cartesian(yli
   patchwork::plot_layout(guides = "collect") & theme(legend.position = "bottom")
 
 fig_m4n_ov_raw_est
-ggsave(file.path(OV_DIR, "m4_nolbm_observed_and_estimated.png"), fig_m4n_ov_raw_est,
-       width = 11, height = 7, dpi = 300)
-
 ggsave(file.path(OV_DIR, "m4_nolbm_observed_and_estimated.pdf"), fig_m4n_ov_raw_est,
        width = 11, height = 7)
 
@@ -1075,9 +926,6 @@ fig_m4n_ov_forest <- ggplot(forest_m4n_ov, aes(estimate, population, colour = se
        title = "Gonads (m4_ovary_nolbm)") +
   theme_bw(base_size = 12) + theme(legend.position = "bottom")
 fig_m4n_ov_forest
-
-ggsave(file.path(OV_DIR, "m4_nolbm_contrasts_population_sexbias_chr.png"), fig_m4n_ov_forest,
-       width = 10, height = 4.5, dpi = 300)
 
 ggsave(file.path(OV_DIR, "m4_nolbm_contrasts_population_sexbias_chr.pdf"), fig_m4n_ov_forest,
        width = 10, height = 4.5)
@@ -1252,204 +1100,6 @@ write_csv(model_table_legs, file.path(LG_DIR, "model_table_legs.csv"))
 
 
 
-# m4_legs (discontinued) --------------------------------------------------------------------
-
-summary(m4_legs)
-car::Anova(m4_legs, type = 2)
-icc(m4_legs)
-r2(m4_legs)
-
-pdf(file.path(LG_DIR, "m4_diagnostics.pdf"), width = 10, height = 12)
-print(check_model(m4_legs))
-dev.off()
-
-check_collinearity(m4_legs)     # VIFs inflated by the interaction terms
-
-res_m4_lg <- simulateResiduals(m4_legs, n = 250)
-pdf(file.path(LG_DIR, "m4_dharma.pdf"), width = 8, height = 6)
-plot(res_m4_lg)
-plotResiduals(res_m4_lg, form = dat_legs$sex_bias)
-plotResiduals(res_m4_lg, form = dat_legs$ChrType)
-plotResiduals(res_m4_lg, form = dat_legs$population)
-dev.off()
-
-# emmeans contrasts, averaged over populations
-# sex bias within each chromosome type (the masculinisation / feminisation test)
-em_m4_lg  <- emmeans(m4_legs, ~ sex_bias | ChrType)
-em_m4_lg
-con_m4_lg <- contrast(em_m4_lg, "trt.vs.ctrl")
-summary(con_m4_lg, infer = TRUE)
-
-# X vs autosomes within each sex-bias class
-con_m4_lg_chr <- pairs(emmeans(m4_legs, ~ ChrType | sex_bias))
-summary(con_m4_lg_chr, infer = TRUE)
-
-# interaction contrast: (biased - unbiased) on autosomes vs X
-con_m4_lg_int <- contrast(emmeans(m4_legs, ~ sex_bias * ChrType),
-                          interaction = c("trt.vs.ctrl", "pairwise"))
-summary(con_m4_lg_int, infer = TRUE)
-
-# sex bias averaged over chromosomes
-con_m4_lg_sb <- contrast(emmeans(m4_legs, ~ sex_bias), "trt.vs.ctrl")
-summary(con_m4_lg_sb, infer = TRUE)
-
-# contrasts within each population
-con_m4_lg_pop <- contrast(emmeans(m4_legs, ~ sex_bias | population), "trt.vs.ctrl")
-summary(con_m4_lg_pop, infer = TRUE)
-
-# same, split by chromosome type as well
-con_m4_lg_pop_chr <- contrast(emmeans(m4_legs, ~ sex_bias | ChrType * population), "trt.vs.ctrl")
-summary(con_m4_lg_pop_chr, infer = TRUE)
-
-# does the sex-bias effect differ between populations? (the sex_bias:population term)
-con_m4_lg_sbpop <- contrast(emmeans(m4_legs, ~ sex_bias * population),
-                            interaction = c("trt.vs.ctrl", "pairwise"))
-summary(con_m4_lg_sbpop, infer = TRUE)
-
-# compiled tables for Excel
-contrast_table_m4_lg <- bind_rows(
-  compile_contrasts(con_m4_lg,         "m4_legs", "~ sex_bias | ChrType",                  NA),
-  compile_contrasts(con_m4_lg_int,     "m4_legs", "~ sex_bias * ChrType (interaction)",    "averaged over populations"),
-  compile_contrasts(con_m4_lg_pop,     "m4_legs", "~ sex_bias | population",               NA),
-  compile_contrasts(con_m4_lg_chr,     "m4_legs", "~ ChrType | sex_bias",                  NA),
-  compile_contrasts(con_m4_lg_sb,      "m4_legs", "~ sex_bias",                            "A + X"),
-  compile_contrasts(con_m4_lg_pop_chr, "m4_legs", "~ sex_bias | ChrType * population",     NA),
-  compile_contrasts(con_m4_lg_sbpop,   "m4_legs", "~ sex_bias * population (interaction)", NA)
-) %>%
-  dplyr::transmute(Tissue = "Legs", Model, Comparison, `Pairwise contrast`, Group,
-                   `Estimate (log2 diff)` = Estimate_log2, SE, `Z ratio`,
-                   `P (adjusted)` = P_formatted, Significant, Adjustment)
-contrast_table_m4_lg
-
-em_df_m4_lg <- as.data.frame(summary(em_m4_lg, infer = TRUE)) %>%
-  tibble::as_tibble() %>%
-  dplyr::filter(!is.na(emmean))
-
-em_table_m4_lg <- em_df_m4_lg %>%
-  dplyr::transmute(Tissue = "Legs", Model = "m4_legs", sex_bias, ChrType,
-                   `Estimated log2FC` = round(emmean, 3), SE = round(SE, 3),
-                   `95% CI` = paste0("[", round(asymp.LCL, 3), ", ", round(asymp.UCL, 3), "]"))
-em_table_m4_lg
-
-anova_m4_lg <- as.data.frame(car::Anova(m4_legs, type = 2)) %>%
-  rownames_to_column("Term") %>%
-  dplyr::transmute(Tissue = "Legs", Model = "m4_legs", Term,
-                   Chisq = round(Chisq, 2), Df,
-                   P = ifelse(`Pr(>Chisq)` < 0.001, "<0.001", sprintf("%.3f", `Pr(>Chisq)`)),
-                   Significant = dplyr::case_when(`Pr(>Chisq)` < 0.001 ~ "***",
-                                                  `Pr(>Chisq)` < 0.01  ~ "**",
-                                                  `Pr(>Chisq)` < 0.05  ~ "*",
-                                                  TRUE                 ~ "ns."))
-anova_m4_lg
-
-fit_m4_lg <- tibble(
-  Tissue         = "Legs",
-  Model          = "m4_legs",
-  Formula        = paste(deparse(formula(m4_legs), width.cutoff = 500), collapse = ""),
-  N_obs          = nobs(m4_legs),
-  N_OG           = dplyr::n_distinct(dat_legs$OG),
-  AIC_ML         = round(AIC(refitML(m4_legs)), 2),
-  ICC_adjusted   = round(icc(m4_legs)$ICC_adjusted, 3),
-  R2_marginal    = round(r2(m4_legs)$R2_marginal, 3),
-  R2_conditional = round(r2(m4_legs)$R2_conditional, 3)
-)
-fit_m4_lg
-
-writexl::write_xlsx(list(model_fit = fit_m4_lg, anova_typeII = anova_m4_lg,
-                         estimated_means = em_table_m4_lg, contrasts = contrast_table_m4_lg),
-                    file.path(LG_DIR, "m4_anova_emmeans_contrasts.xlsx"))
-
-# plots
-# estimated means; both lines drawn because all six cells exist in legs
-fig_m4_lg_means <- ggplot(em_df_m4_lg, aes(sex_bias, emmean, colour = ChrType, group = ChrType)) +
-  geom_hline(yintercept = 0, linetype = 2, colour = "grey40") +
-  geom_line(data = em_df_m4_lg %>% dplyr::group_by(ChrType) %>% dplyr::filter(dplyr::n() == 3),
-            position = position_dodge(width = 0.3)) +
-  geom_point(position = position_dodge(width = 0.3), size = 2.5) +
-  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.12,
-                position = position_dodge(width = 0.3)) +
-  scale_colour_manual(values = chr_cols) +
-  scale_y_continuous(breaks = scales::pretty_breaks(n = 8)) +
-  labs(x = NULL, y = "Estimated log2FC (parthenogen B vs Cli)", colour = NULL,
-       title = "Legs (m4_legs)") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-fig_m4_lg_means
-ggsave(file.path(LG_DIR, "m4_estimated_means.png"), fig_m4_lg_means,
-       width = 6, height = 4.5, dpi = 300)
-
-# observed + model estimates side by side
-obs_legs <- dat_legs %>%
-  dplyr::group_by(sex_bias, ChrType) %>%
-  dplyr::summarise(n = dplyr::n(), mean = mean(lfc), se = sd(lfc) / sqrt(n),
-                   lower = mean - 1.96 * se, upper = mean + 1.96 * se,
-                   .groups = "drop")
-obs_legs
-
-# shared y-axis so the panels are directly comparable
-ylim_legs <- range(c(obs_legs$lower, obs_legs$upper,
-                     em_df_m4_lg$asymp.LCL, em_df_m4_lg$asymp.UCL))
-
-# observed means; both lines drawn because all six cells exist in legs
-fig_obs_legs <- ggplot(obs_legs, aes(sex_bias, mean, colour = ChrType, group = ChrType)) +
-  geom_hline(yintercept = 0, linetype = 2, colour = "grey40") +
-  geom_line(data = obs_legs %>% dplyr::group_by(ChrType) %>% dplyr::filter(dplyr::n() == 3),
-            position = position_dodge(width = 0.3)) +
-  geom_point(position = position_dodge(width = 0.3), size = 2.5, shape = 18) +
-  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.12,
-                position = position_dodge(width = 0.3)) +
-  geom_text(aes(y = upper, label = paste0("n=", n)), vjust = -0.6, size = 3,
-            position = position_dodge(width = 0.3), show.legend = FALSE) +
-  scale_colour_manual(values = chr_cols) +
-  coord_cartesian(ylim = ylim_legs) +
-  labs(x = NULL, y = "Mean log2FC (parthenogen B vs Cli)", colour = NULL,
-       title = "Legs: observed means (95% CI)") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-fig_obs_legs
-
-# observed + model estimates side by side, same y-axis
-fig_m4_lg_raw_est <- (fig_obs_legs + (fig_m4_lg_means + coord_cartesian(ylim = ylim_legs))) +
-  patchwork::plot_layout(guides = "collect") & theme(legend.position = "bottom")
-
-fig_m4_lg_raw_est
-ggsave(file.path(LG_DIR, "m4_observed_and_estimated.png"), fig_m4_lg_raw_est,
-       width = 11, height = 4.5, dpi = 300)
-
-
-# contrasts vs unbiased, per population and chromosome (forest)
-# contrast labels look like "(male-biased) - unbiased", so allow the bracket
-forest_m4_lg <- as.data.frame(summary(con_m4_lg_pop_chr, infer = TRUE)) %>%
-  tibble::as_tibble() %>%
-  dplyr::filter(!is.na(estimate)) %>%
-  dplyr::mutate(
-    sex_bias = dplyr::case_when(
-      grepl("^\\(?male-biased",   contrast) ~ "male-biased",
-      grepl("^\\(?female-biased", contrast) ~ "female-biased"),
-    sex_bias = factor(sex_bias, levels = c("male-biased", "female-biased")),
-    stars = dplyr::case_when(
-      p.value < 0.001 ~ "***",
-      p.value < 0.01  ~ "**",
-      p.value < 0.05  ~ "*",
-      TRUE            ~ "ns")
-  )
-
-fig_m4_lg_forest <- ggplot(forest_m4_lg, aes(estimate, population, colour = sex_bias)) +
-  geom_vline(xintercept = 0, linetype = 2) +
-  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL), position = position_dodge(width = 0.6)) +
-  geom_text(aes(x = asymp.UCL, label = stars), position = position_dodge(width = 0.6),
-            hjust = -0.3, size = 3.5, show.legend = FALSE) +
-  scale_colour_manual(values = sb_cols[c("male-biased", "female-biased")],
-                      labels = c("male-biased"   = "(male-biased) - unbiased",
-                                 "female-biased" = "(female-biased) - unbiased")) +
-  scale_x_continuous(expand = expansion(mult = c(0.05, 0.15))) +
-  facet_wrap(~ ChrType, scales = "free_x") +
-  labs(x = "Difference in log2FC vs unbiased genes", y = NULL, colour = NULL,
-       title = "Legs (m4_legs)") +
-  theme_bw(base_size = 12) + theme(legend.position = "bottom")
-fig_m4_lg_forest
-ggsave(file.path(LG_DIR, "m4_contrasts_population_sexbias_chr.png"), fig_m4_lg_forest,
-       width = 10, height = 4.5, dpi = 300)
-
-
 # m4_legs_nolbm ---------------------------------------------------------------
 
 summary(m4_legs_nolbm)
@@ -1573,7 +1223,7 @@ fig_m4n_lg_means <- ggplot(em_df_m4n_lg, aes(sex_bias, emmean, colour = ChrType,
        title = "Legs (m4_legs_nolbm)") +
   theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
 fig_m4n_lg_means
-ggsave(file.path(LG_DIR, "m4_nolbm_estimated_means.png"), fig_m4n_lg_means,
+ggsave(file.path(LG_DIR, "m4_nolbm_estimated_means.pdf"), fig_m4n_lg_means,
        width = 6, height = 4.5, dpi = 300)
 
 # observed + model estimates side by side
@@ -1609,8 +1259,6 @@ fig_m4n_lg_raw_est <- (fig_obs_legs_n + (fig_m4n_lg_means + coord_cartesian(ylim
 fig_m4n_lg_raw_est
 ggsave(file.path(LG_DIR, "m4_nolbm_observed_and_estimated.pdf"), fig_m4n_lg_raw_est,
        width = 11, height = 6)
-ggsave(file.path(LG_DIR, "m4_nolbm_observed_and_estimated.png"), fig_m4n_lg_raw_est,
-       width = 11, height = 6, dpi = 300)
 
 
 # contrasts vs unbiased, per population and chromosome (forest)
@@ -1648,12 +1296,7 @@ fig_m4n_lg_forest
 ggsave(file.path(LG_DIR, "m4_nolbm_contrasts_population_sexbias_chr.pdf"), fig_m4n_lg_forest,
        width = 10, height = 4.5)
 
-ggsave(file.path(LG_DIR, "m4_nolbm_contrasts_population_sexbias_chr.png"), fig_m4n_lg_forest,
-       width = 10, height = 4.5, dpi = 300)
 
-
-
-## TO DO
 tab_model(m4_ovary_nolbm, m4_legs_nolbm,
           dv.labels  = c("Gonads", "Legs"),
           show.ci    = 0.95,
