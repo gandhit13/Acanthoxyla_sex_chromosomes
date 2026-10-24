@@ -10,6 +10,7 @@ library(patchwork)
 library(writexl)
 library(glmmTMB)
 library(car)
+setwd("/nesi/nobackup/ga02470/sex_chromosome/partheno_sbg_expression/B_vs_Cli/models_MBG_UBG_log2TPM")
 
 ## Paths ----
 COUNT_DIR  <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts"
@@ -90,7 +91,7 @@ og_genes <- bind_rows(
   og_sc %>% transmute(OG = Orthogroup, population = "AXI_PG", gene_id = axi_B1)
 )
 
-og_genes %>% group_by(population) %>% count()
+og_genes %>% group_by(population) %>% dplyr::count()
 
 
 ## b. CLI MvF sex bias results from DESeq2  ----
@@ -111,7 +112,6 @@ axg_B_vcf_counts     <- clean_one_file_vcf(file.path(COUNT_DIR, "axg_B_eagleVCF_
 axp_B_vcf_counts     <- clean_one_file_vcf(file.path(COUNT_DIR, "axp_B_eagleVCF_gene_counts.txt"))
 axi_WB_B1_vcf_counts <- clean_one_file_vcf(file.path(COUNT_DIR, "axi_WB_B1_eagleVCF_gene_counts.txt"))
 axi_PG_B1_vcf_counts <- clean_one_file_vcf(file.path(COUNT_DIR, "axi_PG_B1_eagleVCF_gene_counts.txt"))
-
 # Restrict AXP to WB population only
 axp_B_vcf_counts  <- axp_B_vcf_counts  %>% select(Geneid, Chr, Start, End, Strand, Length, matches("^AXP-WB-"))
 
@@ -270,8 +270,8 @@ ggplot(filter(dat_mean, tissue == "legs"), aes(log2tpm)) +
   labs(title = "Legs", x = "log2(mean TPM + 1)", y = "Count") +
   theme_bw()
 
-# MBG only
-ggplot(filter(dat_mean, sex_bias == "male-biased"), aes(log2tpm)) +
+# Gonad MBG only
+ggplot(filter(dat_mean, sex_bias == "male-biased", tissue == "gonads"), aes(log2tpm)) +
   geom_histogram(bins = 50) +
   facet_grid(tissue + ChrType ~ group, scales = "free_y") +
   labs(title = "MBG", x = "log2(mean TPM + 1)", y = "Count") +
@@ -313,37 +313,260 @@ ggplot(mbg_ubg_x, aes(log2tpm)) +
   labs(title = "Gonads, X", x = "log2(mean TPM + 1)", y = "Count") +
   theme_bw()
 
+
 # 10. Model: zero-inflated log2TPM, gonadal MBG on X relative to UBG -----------
+
+# Model with AXI_WB
+mod_zig <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias * group,
+                   family = gaussian, data = mbg_ubg_x)
+summary(mod_zig) # Shows NaN for everything with AXI_WB included
+
 
 # AXI_WB removed: all 17 MBG are zero -> no expressed MBG to estimate. Report as 17/17 silenced.
 mbg_ubg_x_pop <- mbg_ubg_x %>%
   filter(group != "AXI_WB") %>%
   droplevels()
 
-# Model with AXI_WB
-mod_zig <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias * group,
-                   family = gaussian, data = mbg_ubg_x)
-summary(mod_zig)
-# Shows NaN for everything with AXI_WB included
-
-
 # Model without AXI_WB
 mod_zig2 <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias * group,
                    family = gaussian, data = mbg_ubg_x_pop)
-summary(mod_zig2)
-# Model convergence problem for some reason
+summary(mod_zig2) # Model convergence problem for some reason
+
+mod_zig2b <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias + group,
+                    family = gaussian, data = mbg_ubg_x_pop)
+summary(mod_zig2b)
+#also doesn't look stable (good)
+
+# Model without AXI_WB; using a constant zero probability for sex-bias
+mod_zig3_sb <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias,
+                    family = gaussian, data = mbg_ubg_x_pop)
+summary(mod_zig3_sb)
+res_zig3 <- simulateResiduals(mod_zig3_sb, n = 1000)
+plot(res_zig3)
+plotResiduals(res_zig3, form = mbg_ubg_x_pop$group) #bad
+plotResiduals(res_zig3, form = mbg_ubg_x_pop$sex_bias) #looks ok
+car::Anova(mod_zig3)
+
+#or would it be btter to use group in the ziformula, instead of sex_bias?
+#(which is the more important one to choose)
+mod_zig3_g <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ group,
+                       family = gaussian, data = mbg_ubg_x_pop)
+summary(mod_zig3_g)
+
+AIC(mod_zig3_sb, mod_zig3_g)
+
+res_zig3_g <- simulateResiduals(mod_zig3_g, n = 1000)
+plot(res_zig3_g)
+plotResiduals(res_zig3_g, form = mbg_ubg_x_pop$group) #not too bad
+plotResiduals(res_zig3_g, form = mbg_ubg_x_pop$sex_bias) #not too bad
+car::Anova(mod_zig3_g)
+
+#try a model with different variances for group
+mod_zig3_g2 <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ group,
+                      family = gaussian, data = mbg_ubg_x_pop, dispformula = ~group)
+#doesn't converge
+
+
+# model using different variances for sex_bias 
+mod_zig3_g3 <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ group,
+                       family = gaussian, data = mbg_ubg_x_pop, dispformula = ~sex_bias)
+summary(mod_zig3_g3)
+AIC(mod_zig3_g, mod_zig3_g3)
+res_zig3_g3 <- simulateResiduals(mod_zig3_g3, n = 1000)
+plot(res_zig3_g3)
+plotResiduals(res_zig3_g3, form = mbg_ubg_x_pop$group) #not too bad
+plotResiduals(res_zig3_g3, form = mbg_ubg_x_pop$sex_bias) #not too bad
+car::Anova(mod_zig3_g3)
+
+
+em.sexbias <- emmeans(mod_zig3_g3, specs = revpairwise ~ sex_bias | group, infer = TRUE)  # MBG - UBG
+em.sexbias$emmeans
+em.sexbias$contrasts
+
+# Compare the (UBG - MBG) differences between groups
+con_diff_between <- pairs(em.sexbias$contrasts, by = NULL, adjust = "tukey", infer=TRUE)
+
+em.group   <- emmeans(mod_zig3_g3, specs = pairwise ~ group | sex_bias, infer = TRUE)
+em.group$emmeans
+em.group$contrasts
+
+# 14. Plots: mod_zig3_g3 ----------------------------------------------------
+
+## 14.1 Tidy emmeans + contrasts ----------------------------------------------
+
+std_ci <- function(df) {
+  names(df)[grep("LCL$|lower", names(df))] <- "LCL"
+  names(df)[grep("UCL$|upper", names(df))] <- "UCL"
+  df
+}
+add_sig <- function(df) {
+  df %>% dplyr::mutate(sig = dplyr::case_when(p.value < 0.001 ~ "***",
+                                              p.value < 0.01  ~ "**",
+                                              p.value < 0.05  ~ "*",
+                                              TRUE ~ "ns"))
+}
+
+emm_df   <- std_ci(as.data.frame(em.sexbias$emmeans))
+con_df   <- add_sig(std_ci(as.data.frame(em.sexbias$contrasts)))   # MBG - UBG
+diff_df  <- add_sig(std_ci(as.data.frame(con_diff_between)))       # gap: group vs group
+
+## 14.2 Estimated means: MBG vs UBG per group -----------------------------------
+
+sig_pos <- emm_df %>%
+  dplyr::group_by(group) %>%
+  dplyr::summarise(y_pos = max(UCL) + 0.5) %>%
+  dplyr::left_join(dplyr::select(con_df, group, sig), by = "group")
+
+fig_emm <- ggplot() +
+  geom_jitter(data = dplyr::filter(mbg_ubg_x_pop, log2tpm > 0),
+              aes(x = sex_bias, y = log2tpm, colour = sex_bias),
+              width = 0.15, alpha = 0.3, size = 0.9) +
+  geom_pointrange(data = emm_df, aes(x = sex_bias, y = emmean, ymin = LCL, ymax = UCL),
+                  colour = "black", size = 0.6) +
+  geom_text(data = sig_pos, aes(x = 1.5, y = y_pos, label = sig),
+            size = 4.5, fontface = "bold") +
+  facet_wrap(~ group, nrow = 1) +
+  labs(x = NULL, y = expression(log[2]("TPM + 1") ~ "(expressed genes)")) +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "none")
+fig_emm
+
+## 14.3 Forest: MBG - UBG per group -------------------------------------------
+
+fig_con <- ggplot(con_df, aes(x = estimate, y = group)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = LCL, xmax = UCL), colour = "firebrick", size = 0.6) +
+  geom_text(aes(x = UCL, label = sig), hjust = -0.4, size = 4) +
+  labs(x = expression(Delta * log[2]("TPM") ~ "(MBG - UBG)"), y = NULL) +
+  theme_bw(base_size = 12)
+fig_con
+
+## 14.4 Forest: does the MBG - UBG gap differ between groups? (Tukey) ---------
+
+fig_diff <- ggplot(diff_df, aes(x = estimate, y = reorder(contrast, estimate),
+                                colour = sig != "ns")) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = LCL, xmax = UCL), size = 0.5) +
+  geom_text(aes(x = UCL, label = sig), hjust = -0.4, colour = "black", size = 3.5) +
+  scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
+  labs(x = "Difference in (MBG - UBG) between groups", y = NULL) +
+  theme_bw(base_size = 11)
+fig_diff
+
+## 14.5 Save -------------------------------------------------------------------
+
+ggsave("emm_MBG_vs_UBG_X_mod_zig3_g3.pdf",      fig_emm,  width = 9, height = 4)
+ggsave("forest_MBG_minus_UBG_mod_zig3_g3.pdf",  fig_con,  width = 6, height = 3)
+ggsave("forest_gap_between_groups_mod_zig3_g3.pdf", fig_diff, width = 7, height = 4.5)
 
 
 
+# 14. emmeans + plots: mod_zig3_g3 ------------------------------------------
+
+## 14.0 Choose model component -------------------------------------------------
+# "response" = zero-inflation + conditional combined: (1 - P(zero)) x mean
+# "cond"     = conditional only: mean log2TPM among expressed genes
+COMP <- "response"
+
+## 14.1 emmeans + contrasts -----------------------------------------------------
+
+em.sexbias <- emmeans(mod_zig3_g3, specs = revpairwise ~ sex_bias | group,
+                      component = COMP, infer = TRUE)                       # MBG - UBG
+con_diff_between <- pairs(em.sexbias$contrasts, by = NULL, adjust = "tukey", infer = TRUE)
+
+em.group <- emmeans(mod_zig3_g3, specs = pairwise ~ group | sex_bias,
+                    component = COMP, infer = TRUE)
+
+## 14.2 Tidy ---------------------------------------------------------------
+
+std_ci <- function(df) {
+  names(df)[grep("LCL$|lower", names(df))] <- "LCL"
+  names(df)[grep("UCL$|upper", names(df))] <- "UCL"
+  names(df)[names(df) %in% c("emmean", "response", "prob")] <- "emmean"   # name differs by component
+  df
+}
+add_sig <- function(df) {
+  df %>% dplyr::mutate(sig = dplyr::case_when(p.value < 0.001 ~ "***",
+                                              p.value < 0.01  ~ "**",
+                                              p.value < 0.05  ~ "*",
+                                              TRUE ~ "ns"))
+}
+
+emm_df  <- std_ci(as.data.frame(em.sexbias$emmeans))
+con_df  <- add_sig(std_ci(as.data.frame(em.sexbias$contrasts)))
+diff_df <- add_sig(std_ci(as.data.frame(con_diff_between)))
+
+y_lab <- if (COMP == "response") {
+  expression(log[2]("TPM + 1") ~ "(all genes, incl. zeros)")
+} else {
+  expression(log[2]("TPM + 1") ~ "(expressed genes)")
+}
+raw_pts <- if (COMP == "response") mbg_ubg_x_pop else dplyr::filter(mbg_ubg_x_pop, log2tpm > 0)
+
+## 14.3 Estimated means: MBG vs UBG per group -----------------------------------
+
+sig_pos <- emm_df %>%
+  dplyr::group_by(group) %>%
+  dplyr::summarise(y_pos = max(UCL) + 0.5) %>%
+  dplyr::left_join(dplyr::select(con_df, group, sig), by = "group")
+
+fig_emm <- ggplot() +
+  geom_jitter(data = raw_pts, aes(x = sex_bias, y = log2tpm, colour = sex_bias),
+              width = 0.15, height = 0, alpha = 0.3, size = 0.9) +
+  geom_pointrange(data = emm_df, aes(x = sex_bias, y = emmean, ymin = LCL, ymax = UCL),
+                  colour = "black", size = 0.6) +
+  geom_text(data = sig_pos, aes(x = 1.5, y = y_pos, label = sig),
+            size = 4.5, fontface = "bold") +
+  facet_wrap(~ group, nrow = 1) +
+  labs(x = NULL, y = y_lab) +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "none")
+fig_emm
+
+## 14.4 Forest: MBG - UBG per group -------------------------------------------
+
+fig_con <- ggplot(con_df, aes(x = estimate, y = group)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = LCL, xmax = UCL), colour = "firebrick", size = 0.6) +
+  geom_text(aes(x = UCL, label = sig), hjust = -0.4, size = 4) +
+  labs(x = expression(Delta * log[2]("TPM + 1") ~ "(MBG - UBG)"), y = NULL,
+       subtitle = paste("component =", COMP)) +
+  theme_bw(base_size = 12)
+fig_con
+
+## 14.5 Forest: does the MBG - UBG gap differ between groups? (Tukey) ---------
+
+fig_diff <- ggplot(diff_df, aes(x = estimate, y = reorder(contrast, estimate),
+                                colour = sig != "ns")) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = LCL, xmax = UCL), size = 0.5) +
+  geom_text(aes(x = UCL, label = sig), hjust = -0.4, colour = "black", size = 3.5) +
+  scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
+  labs(x = "Difference in (MBG - UBG) between groups", y = NULL,
+       subtitle = paste("component =", COMP)) +
+  theme_bw(base_size = 11)
+fig_diff
+
+## 14.6 Save -------------------------------------------------------------------
+
+ggsave(paste0("emm_MBG_vs_UBG_", COMP, ".pdf"),          fig_emm,  width = 9, height = 4)
+ggsave(paste0("forest_MBG_minus_UBG_", COMP, ".pdf"),    fig_con,  width = 6, height = 3)
+ggsave(paste0("forest_gap_between_groups_", COMP, ".pdf"), fig_diff, width = 7, height = 4.5)
 
 
 
+# AXI-WB stats ------------------------------------------------------------
 
+axi.wb <- mbg_ubg_x[mbg_ubg_x$group=="AXI_WB",]
+View(axi.wb)
+wilcox.test(axi.wb$log2tpm ~ axi.wb$sex_bias)
+tapply(axi.wb$log2tpm, axi.wb$sex_bias, summary)
+
+summary(mbg_ubg_x$log2tpm[mbg_ubg_x$group=="AXI_PG" & mbg_ubg_x$sex_bias=="UBG"])
 
 
 
 # GGBETWEENSTATSPLOT -----------------------------------------------------------
-
 
 # Figure: gonadal X-linked MBGs ----
 
