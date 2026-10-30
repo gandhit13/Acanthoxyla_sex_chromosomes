@@ -554,7 +554,6 @@ ggsave(paste0("forest_MBG_minus_UBG_", COMP, ".pdf"),    fig_con,  width = 6, he
 ggsave(paste0("forest_gap_between_groups_", COMP, ".pdf"), fig_diff, width = 7, height = 4.5)
 
 
-
 # AXI-WB stats ------------------------------------------------------------
 
 axi.wb <- mbg_ubg_x[mbg_ubg_x$group=="AXI_WB",]
@@ -563,7 +562,6 @@ wilcox.test(axi.wb$log2tpm ~ axi.wb$sex_bias)
 tapply(axi.wb$log2tpm, axi.wb$sex_bias, summary)
 
 summary(mbg_ubg_x$log2tpm[mbg_ubg_x$group=="AXI_PG" & mbg_ubg_x$sex_bias=="UBG"])
-
 
 
 # GGBETWEENSTATSPLOT -----------------------------------------------------------
