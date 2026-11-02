@@ -6,11 +6,11 @@ setwd("~/00_nesi_projects/ga02470_nobackup/sex_chromosome/stickinsect_collineari
 
 # Setup ----
 
-load("./outputs/results/gsParams.rda", verbose = TRUE)
+load("./output_2/results/gsParams.rda", verbose = TRUE)
 
 SYNTANGLE_EXE <- "/nesi/project/ga02470/software/SynTangle/.venv/bin/syntangle"
 
-genome_ids <- c("axx_A1", "axi_A", "axg_A1", "axp_A1", "axi_B1", "axg_B", "axp_B",
+genome_ids <- c("axx_A1", "axi_A", "axg_A1", "axp_A1", "axi_B1", "axg_A3_B", "axp_B",
                 "cli", "dryococelus", "cryptophyllium", "bacillus", "timemacris")
 
 bacillus_chr_order <- c(
@@ -59,7 +59,7 @@ rp <- do.call(plot_riparian, rip_args)
 flips <- syntangle_flip_assist(
   rp,
   useOrder   = FALSE,
-  output     = "results/syntangle_flips",   # must be new or empty
+  output     = "results_2/syntangle_flips",   # must be new or empty
   executable = SYNTANGLE_EXE
 )
 
@@ -124,5 +124,110 @@ pdf("results/riparian_syntangle.pdf", width = 12, height = 8, useDingbats = FALS
 ripDat <- do.call(plot_riparian, c(rip_args, style_args, colour_args,
                                    list(invertTheseChrs = inv_final)))
 dev.off()
+
+
+
+# X gene content conservation ---------------------------------------------
+
+
+library(data.table)
+library(tidyverse)
+
+# Load ----
+load("./output_2/results/gsParams.rda")
+bed <- fread(file.path(gsParam$paths$results, "combBed.txt"))
+
+## X chromosome name per genome (fill in) ----
+x_chr <- c(
+  timemacris     = "CHR_X_NAME",
+  bacillus       = "NC_0863XX.1",
+  dryococelus    = "CM0569XX.1",
+  cryptophyllium = "CM1465XX.1",
+  cli            = "scaffold_2",
+  axg_A1         = "chr02_A1",
+  axg_A3_B       = "chr02_B",
+  axi_A          = "chr02_A",
+  axi_B1         = "chr02_B1",
+  axp_A1         = "chr02_A1",
+  axp_B          = "chr02_B",
+  axx_A1         = "chr02_A1"
+)
+
+x_chr[c("bacillus", "cryptophyllium", "dryococelus", "timemacris")] <-
+  c("NC_086331.1", "CM146556.1", "CM057009.1", "CM115237.1")
+
+# One-to-one orthologs ----
+bed <- as.data.table(bed)
+bed <- bed[isArrayRep == TRUE]
+bed[, og_id := as.character(globOG)]
+
+n_genomes <- uniqueN(bed$genome)
+
+og_counts <- bed[, .N, by = .(og_id, genome)]
+sco <- og_counts[, .(n_gen = .N, all_one = all(N == 1)), by = og_id][
+  n_gen == n_genomes & all_one == TRUE, og_id]
+
+length(sco) #6128
+
+# Label X vs autosome ----
+sco_tab <- bed[og_id %in% sco] %>%
+  as_tibble() %>%
+  mutate(ChrType = if_else(chr == x_chr[genome], "X", "Autosome")) %>%
+  select(og_id, genome, ChrType) %>%
+  pivot_wider(names_from = genome, values_from = ChrType)
+
+
+# X conservation relative to T. cristinae reference ----
+REF <- "timemacris"
+
+x_cons <- map_dfr(setdiff(names(x_chr), REF), function(g) {
+  ref   <- factor(sco_tab[[REF]], levels = c("X", "Autosome"))
+  other <- factor(sco_tab[[g]],   levels = c("X", "Autosome"))
+  tab   <- table(ref, other)
+  tibble(
+    genome        = g,
+    n_ref_X       = sum(tab["X", ]),          # X-linked in reference
+    n_ref_A       = sum(tab["Autosome", ]),   # autosomal in reference
+    n_X           = sum(tab[, "X"]),          # X-linked in this genome
+    n_A           = sum(tab[, "Autosome"]),   # autosomal in this genome
+    n_X_to_X      = tab["X", "X"],            # X in both
+    n_X_to_A      = tab["X", "Autosome"],     # ref X, autosomal here
+    n_A_to_X      = tab["Autosome", "X"],     # ref autosomal, X here
+    pct_X_stays_X = 100 * tab["X", "X"] / sum(tab["X", ]),
+    pct_A_moves_X = 100 * tab["Autosome", "X"] / sum(tab["Autosome", ]),
+    fisher_p      = fisher.test(tab)$p.value
+  )
+})
+
+x_cons %>% View()
+
+
+
+# X conservation relative to B. rossius reference -----------------------------------------------------------------------
+
+REF <- "bacillus"
+
+x_cons <- map_dfr(setdiff(names(x_chr), REF), function(g) {
+  ref   <- factor(sco_tab[[REF]], levels = c("X", "Autosome"))
+  other <- factor(sco_tab[[g]],   levels = c("X", "Autosome"))
+  tab   <- table(ref, other)
+  tibble(
+    genome        = g,
+    n_ref_X       = sum(tab["X", ]),       # X orthologs in Bacillus
+    n_X_to_X      = tab["X", "X"],         # of those, X-linked in this genome
+    pct_X_stays_X = round(100 * tab["X", "X"] / sum(tab["X", ]), 1),
+    n_A_to_X      = tab["Autosome", "X"],  # Bacillus autosomal, X-linked here
+    pct_A_moves_X = round(100 * tab["Autosome", "X"] / sum(tab["Autosome", ]), 1)
+  )
+})
+
+x_cons
+
+
+
+
+
+
+
 
 

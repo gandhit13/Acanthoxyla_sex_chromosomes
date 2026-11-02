@@ -10,7 +10,7 @@ EGGNOG_DIR      <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/egg
 go_obo          <- "/nesi/nobackup/ga02470/annotation/go.obo"
 orthofinder_dir <- "/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups"
 
-outdir_A <- "/nesi/nobackup/ga02470/mcscan/GO_enrichment_allhaps_orthologs"
+outdir_A <- "/nesi/nobackup/ga02470/sex_chromosome/neoX/GO_enrichment_allhaps_orthologs"
 outdir_B <- "/nesi/nobackup/ga02470/mcscan/GO_enrichment_axpA_only"
 dir.create(outdir_A, showWarnings = FALSE, recursive = TRUE)
 dir.create(outdir_B, showWarnings = FALSE, recursive = TRUE)
@@ -248,14 +248,13 @@ annotate_result <- function(enrich, og_annotation, ortho_tbl, representative_col
 
 # 3. Load tables -------------------------------------------------------------
 
-
 ## Load GO ontology ----------------------------------------------------------------
 if (!file.exists(go_obo)) download.file("https://purl.obolibrary.org/obo/go.obo", go_obo)
 ontology <- get_ontology(
   file = go_obo, propagate_relationships = "is_a",
   extract_tags = "everything", merge_equivalent_terms = TRUE
 )
-message(glue::glue("Ontology loaded: {length(ontology$id)} terms"))
+message(glue::glue("Ontology loaded: {length(ontology$id)} terms")) #48332 
 
 
 ## Load eggNOG tables per lineage ---------------------------------------------------
@@ -271,10 +270,10 @@ go_axi <- build_go_tables_prefixed(file.path(EGGNOG_DIR, "axi_annevo_gemoma_comb
 go_axx <- build_go_tables_prefixed(file.path(EGGNOG_DIR, "axx_annevo_gemoma_combined.emapper.annotations"), "axx", ontology)
 gene_term2name <- bind_rows(go_axg$term2name, go_axp$term2name, go_axi$term2name, go_axx$term2name) %>% distinct()
 
-kegg_axg <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations"), "axg")
-kegg_axp <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations"), "axp")
-kegg_axi <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"), "axi")
-kegg_axx <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axx_annevo_gemoma_combined.emapper.annotations"), "axx")
+#kegg_axg <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations"), "axg")
+#kegg_axp <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations"), "axp")
+#kegg_axi <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"), "axi")
+#kegg_axx <- build_kegg_table_prefixed(file.path(EGGNOG_DIR, "axx_annevo_gemoma_combined.emapper.annotations"), "axx")
 
 
 ## Load OrthoFinder tables ----------------------------------------------------------
@@ -312,7 +311,7 @@ message(glue::glue("[Part A] {nrow(sco_A)} orthogroups single-copy across all 8 
 # [Part A] 7688 orthogroups single-copy across all 8 A-haps + cli
 
 sco_A_labelled <- label_ChrType_A(sco_A)
-print(count(sco_A_labelled, ChrType_A)) # Auto = 6410, XL = 566, XR = 712
+print(dplyr::count(sco_A_labelled, ChrType_A)) # Auto = 6410, XL = 566, XR = 712
 write_tsv(sco_A_labelled, file.path(outdir_A, "sco_labelled_Ahaps.tsv"))
 
 ortho_A <- sco_A_labelled
@@ -435,87 +434,180 @@ kegg_XR_B <- run_kegg_ora("XR",
 
 library(ggrepel)
 
-## Load gene positions on chr02_A1 --------------------------------------------
+## Load gene positions on chr02_A1 ----
 genes_bed <- read_tsv(
   "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/haps_no_unlocs/axg_A1_AGcombined_NoUnloc.genes.bed",
   col_names = c("seqid", "start", "end", "gene_id", "score", "strand"),
   show_col_types = FALSE
 ) %>%
-  filter(seqid == "chr02_A1") %>%    # keep only the neo-X chromosome
-  mutate(mid = (start + end) / 2)    # midpoint for plotting position
+  filter(seqid == "chr02_A1") %>%
+  mutate(mid = (start + end) / 2)
 
-## Attach ChrType_A label to every gene on chr02_A1 ---------------------------
+chr_len <- max(genes_bed$end)
+
+## Label genes as XL / XR ----
 chr02_labelled <- genes_bed %>%
   left_join(ortho_A %>% select(axg_A1, ChrType_A), by = c("gene_id" = "axg_A1")) %>%
-  mutate(ChrType_A = replace_na(ChrType_A, "unclassified"))  # not in the SCO set
+  filter(ChrType_A %in% c("XL", "XR"))
 
-## Pull the repro genes from the 3 significant XR GO terms -------------------
-terms_of_interest <- c(
-  "sex differentiation",
-  "reproductive structure development",
-  "reproductive system development"
-)
+## Ideogram blocks: majority arm per 2 Mb window ----
+BIN <- 2e6
+arm_bins <- chr02_labelled %>%
+  mutate(bin = floor(mid / BIN) * BIN) %>%
+  dplyr::count(bin, ChrType_A) %>%
+  group_by(bin) %>%
+  slice_max(n, n = 1, with_ties = FALSE) %>%
+  ungroup()
 
-XR_annotated <- read_tsv(file.path(outdir_A, "XR_vs_autosome_GO_annotated.tsv"), show_col_types = FALSE)
+arm_bins_full <- tibble(bin = seq(0, chr_len, by = BIN)) %>%
+  left_join(arm_bins, by = "bin") %>%
+  mutate(ChrType_A = replace_na(ChrType_A, "none"))
+
+## Reproduction genes from significant XR GO terms ----
+terms_of_interest <- c("sex differentiation",
+                       "reproductive structure development",
+                       "reproductive system development")
+
+XR_annotated <- read_tsv(file.path(outdir_A, "XR_vs_autosome_GO_annotated.tsv"),
+                         show_col_types = FALSE)
 
 repro_genes <- XR_annotated %>%
   filter(Description %in% terms_of_interest) %>%
   distinct(gene_id, Preferred_name) %>%
-  left_join(genes_bed, by = "gene_id")
+  mutate(label = coalesce(Preferred_name, gene_id)) %>%   # unnamed genes get their ID
+  left_join(genes_bed, by = "gene_id") %>%
+  filter(!is.na(mid)) %>%
+  arrange(mid)
 
-## Filter and relabel for plotting -------------------------------------------
+## Spread labels evenly over the XR region (plus padding) ----
+xr_range <- range(arm_bins$bin[arm_bins$ChrType_A == "XR"])
+pad      <- 0.1 * chr_len
+repro_genes <- repro_genes %>%
+  mutate(label_x = seq(max(0, xr_range[1] - pad),
+                       min(chr_len, xr_range[2] + BIN + pad),
+                       length.out = n()))
 
-chr02_plot_data <- chr02_labelled %>%
-  filter(ChrType_A != "Autosome") %>%                     # drop likely orthology artifacts
-  mutate(ChrType_A = case_when(
-    ChrType_A == "unclassified" ~ "orthologs not shared across neo-X",
-    TRUE ~ ChrType_A
-  ))
+## Plot ----
+Y_CHR  <- 0      # chromosome centre
+H_CHR  <- 0.08   # half-height of chromosome bar
+Y_ELB  <- 0.35   # elbow height
+Y_LAB  <- 0.55   # label height
 
-## Plot ideogram ---------------------------------------------------------------
-p <- ggplot(chr02_plot_data, aes(x = mid, y = 0)) +
-  geom_point(aes(color = ChrType_A), shape = "|", size = 3, alpha = 0.25) +
-  geom_point(data = repro_genes, aes(x = mid, y = 0), color = "black", size = 2) +
-  geom_text_repel(
-    data = repro_genes, aes(x = mid, y = 0.1, label = Preferred_name),
-    size = 3,
-    angle            = 0,
-    direction        = "both",
-    nudge_y          = 0.3,
-    segment.color    = "grey50",
-    segment.size     = 0.3,
-    min.segment.length = 0,
-    force            = 3,
-    max.overlaps     = Inf,
-    box.padding      = 0.4,
-    point.padding    = 0.2
-  ) +
-  scale_color_manual(
-    values = c(
-      "XL" = "#1a78c2",
-      "XR" = "#e03a2f",
-      "orthologs not shared across neo-X" = "grey85"
-    ),
-    breaks = c("XL", "XR", "orthologs not shared across neo-X"),
-    drop   = FALSE
-  ) +
-  labs(x = "Position on chr02_A1 (bp)", y = NULL, color = "Orthologs",
-       title = "chr02_A1 (neo-X): XL/XR regions and reproduction-associated genes") +
-  theme_minimal(base_size = 11) +
-  theme(
-    axis.text.y = element_blank(),
-    axis.ticks.y = element_blank(),
-    panel.grid.major.y = element_blank(),
-    panel.grid.minor = element_blank(),
-    plot.title = element_text(size = 11)
-  ) +
-  ylim(-0.05, 1.5)
+p_neoX <- ggplot() +
+  # chromosome outline
+  geom_rect(aes(xmin = 0, xmax = chr_len, ymin = Y_CHR - H_CHR, ymax = Y_CHR + H_CHR),
+            fill = "grey92", colour = "grey40", linewidth = 0.3) +
+  # XL / XR blocks
+  geom_rect(data = arm_bins,
+            aes(xmin = bin, xmax = bin + BIN, ymin = Y_CHR - H_CHR, ymax = Y_CHR + H_CHR,
+                fill = ChrType_A)) +
+  # gene ticks on the chromosome
+  geom_segment(data = repro_genes,
+               aes(x = mid, xend = mid, y = Y_CHR - H_CHR, yend = Y_CHR + H_CHR),
+               linewidth = 0.4) +
+  # elbow connectors
+  geom_segment(data = repro_genes,
+               aes(x = mid, xend = mid, y = Y_CHR + H_CHR, yend = Y_ELB - 0.1),
+               colour = "grey50", linewidth = 0.3) +
+  geom_segment(data = repro_genes,
+               aes(x = mid, xend = label_x, y = Y_ELB - 0.1, yend = Y_ELB),
+               colour = "grey50", linewidth = 0.3) +
+  geom_segment(data = repro_genes,
+               aes(x = label_x, xend = label_x, y = Y_ELB, yend = Y_LAB - 0.02),
+               colour = "grey50", linewidth = 0.3) +
+  # gene labels (italic, vertical)
+  geom_text(data = repro_genes,
+            aes(x = label_x, y = Y_LAB, label = label),
+            angle = 90, hjust = 0, size = 3.2, fontface = "italic") +
+  # arm labels under the chromosome
+  annotate("text", x = mean(range(arm_bins$bin[arm_bins$ChrType_A == "XL"])),
+           y = Y_CHR - 0.2, label = "XL", fontface = "bold", size = 4) +
+  annotate("text", x = mean(xr_range), y = Y_CHR - 0.2,
+           label = "XR", fontface = "bold", size = 4) +
+  scale_fill_manual(values = c(XL = "#4E79A7", XR = "#E15759", none = "grey85"),
+                    labels = c(XL = "XL (ancestral X)", XR = "XR (former autosomes)",
+                               none = "No XL/XR orthologs"),
+                    breaks = c("XL", "XR", "none"), name = NULL) +
+  scale_x_continuous(labels = function(x) x / 1e6, expand = expansion(mult = 0.01)) +
+  coord_cartesian(ylim = c(-0.3, 0.9), clip = "off") +
+  labs(x = "Position on neo-X, chr02_A1 (Mb)", y = NULL) +
+  theme_classic(base_size = 11) +
+  theme(axis.line.y = element_blank(), axis.text.y = element_blank(),
+        axis.ticks.y = element_blank(), legend.position = "bottom")
 
-#ggsave(file.path(outdir_A, "chr02_A1_XLXR_reprogenes.pdf"), p, width = 12, height = 5)
-p
+p_neoX
+
+ggsave(file.path(outdir_A, "chr02_A1_XLXR_reprogenes.pdf"), p_neoX,
+       width = 10, height = 4.5, useDingbats = FALSE)
 
 
+# 7. GO dot plots (custom) ------------------------------------------------------
 
+library(scales)
+
+TOP_N <- 20   # top terms per arm, by Padj
+
+## Tidy enrichment results ----
+tidy_go <- function(enrich, arm, top_n = TOP_N) {
+  enrich@result %>%
+    as_tibble() %>%
+    filter(p.adjust <= 0.05, Count >= 5) %>%
+    mutate(arm        = arm,
+           gene_ratio = map_dbl(strsplit(GeneRatio, "/"), ~ as.numeric(.x[1]) / as.numeric(.x[2])),
+           term       = str_wrap(str_to_sentence(Description), 45)) %>%
+    slice_min(p.adjust, n = top_n, with_ties = FALSE)
+}
+
+go_dot <- bind_rows(tidy_go(go_XL_A, "XL arm"),
+                    tidy_go(go_XR_A, "XR arm")) %>%
+  # unique y key per arm so terms order within each panel
+  mutate(key = paste(arm, term, sep = "___"),
+         key = fct_reorder(key, gene_ratio))
+
+library(patchwork)
+
+## Rename arms ----
+go_dot <- go_dot %>%
+  mutate(arm = recode(arm, "XL (ancestral X)" = "XL arm",
+                      "XR (former autosomes)" = "XR arm"))
+
+## Shared scale limits and size breaks ----
+padj_lims   <- range(go_dot$p.adjust)
+count_lims  <- range(go_dot$Count)
+count_brks  <- pretty(count_lims, n = 4)
+count_brks  <- count_brks[count_brks >= count_lims[1] & count_brks <= count_lims[2]]
+
+## One panel per arm ----
+go_panel <- function(df, title) {
+  ggplot(df, aes(x = gene_ratio, y = fct_reorder(term, gene_ratio))) +
+    geom_point(aes(size = Count, fill = p.adjust), shape = 21, colour = "grey20", stroke = 0.3) +
+    scale_fill_viridis_c(option = "plasma", direction = -1, trans = "log10",
+                         limits = padj_lims, labels = label_scientific(digits = 1),
+                         name = "Padj") +
+    scale_size_area(max_size = 10, limits = c(0, count_lims[2]),
+                    breaks = count_brks, name = "Genes") +
+    scale_x_continuous(labels = label_number(accuracy = 0.01),
+                       expand = expansion(mult = 0.15)) +
+    labs(x = "Gene ratio", y = NULL, title = title) +
+    theme_bw(base_size = 11) +
+    theme(axis.text.y      = element_text(size = 9, lineheight = 0.85),
+          plot.title       = element_text(face = "bold", size = 12),
+          panel.grid.minor = element_blank())
+}
+
+p_XL <- go_panel(filter(go_dot, arm == "XL arm"), "XL arm")
+p_XR <- go_panel(filter(go_dot, arm == "XR arm"), "XR arm")
+
+## Combine side by side, one shared legend ----
+p_go <- (p_XL | p_XR) +
+  plot_layout(guides = "collect") +
+  plot_annotation(tag_levels = "A") &
+  theme(legend.position = "right")
+
+p_go
+
+ggsave(file.path(outdir_A, "GO_dotplot_XL_XR_landscape.pdf"), p_go,
+       width = 14, height = 2 + 0.32 * max(table(go_dot$arm)), useDingbats = FALSE)
 
 
 
