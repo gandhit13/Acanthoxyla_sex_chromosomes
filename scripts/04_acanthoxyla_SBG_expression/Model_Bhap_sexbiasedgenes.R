@@ -120,7 +120,7 @@ compile_contrasts <- function(x, model, comparison, group, adjust_label = NULL) 
   ) %>%
     dplyr::filter(!is.na(Estimate_log2)) %>%
     dplyr::mutate(
-      P_formatted = as.character(ifelse(P < 0.001, "<0.001", sprintf("%.4f", P))),
+      P_formatted = as.character(ifelse(P < 0.001, formatC(P, format = "e", digits = 2), sprintf("%.4f", P))),
       Significant = as.character(dplyr::case_when(
         P < 0.001 ~ "***",
         P < 0.01  ~ "**",
@@ -143,7 +143,9 @@ chr_cli <- read_delim(CLI_BED, delim = "\t",
                       col_names = c("chrom", "start", "end", "gene_id", "score", "strand"),
                       col_types = cols()) %>%
   mutate(gene_id = str_remove(gene_id, "\\.t\\d+$"),
-         ChrType_cli = if_else(chrom == "scaffold_2", "X", "Autosomes")) %>%
+         ChrType_cli = case_when(chrom == "scaffold_2"                 ~ "X",
+                                 chrom %in% paste0("scaffold_", 1:18) ~ "Autosomes",
+                                 TRUE                                 ~ NA_character_)) %>%
   distinct(gene_id, .keep_all = TRUE) %>%
   select(gene_id, ChrType_cli)
 
@@ -195,9 +197,9 @@ og_chr <- dat_all %>%
   # it does for all OGs except one which I filtered out
   mutate(concordant = !is.na(ChrType_cli) & n_B_ChrTypes == 1 & ChrType_cli == ChrType_B)
 
-og_chr %>% dplyr::count(ChrType_cli, ChrType_B, n_B_ChrTypes, concordant)
+og_chr %>% dplyr::count(ChrType_cli, ChrType_B, n_B_ChrTypes, concordant) #6369 on autosomes, 512 on X
 og_keep <- og_chr %>% filter(concordant) %>% pull(OG)
-length(og_keep) # 6209 OGs in the dataset
+length(og_keep) # 6881 OGs in the dataset
 head(og_keep)
 
 
@@ -236,14 +238,188 @@ dat <- dat_all %>%
          OG_lineage = factor(paste(OG, lineage, sep = "_"))) # implicit nesting
 
 dat_legs  <- dat %>% filter(tissue == "legs") %>% droplevels()
-dim(dat_legs) #17376 x 17
+dim(dat_legs) #18916 x 17
 
 dat_ovary <- dat %>% filter(tissue == "ovaries") %>% droplevels()
-dim(dat_ovary) #19504 x 17
+dim(dat_ovary) #21337 x 17
 
 # How many genes survive in each cell?
 dat %>% dplyr::count(tissue, sex_bias, ChrType, population)
 head(dat)
+
+
+
+
+# 4b. Tracking OGs --------------------------------------------------------
+
+# Trace orthogroups through each filtering step ----
+library(tidyverse)
+
+BASE      <- "/nesi/nobackup/ga02470/sex_chromosome/partheno_sbg_expression/B_vs_Cli"
+ORTHO_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups"
+CLI_BED   <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/cli/cli_superscf_AGcombined.cds.bed"
+SB_DIR    <- "/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression/results_df"
+EXPR_MIN  <- 1
+lineages  <- c("axg_B", "axp_B", "axi_WB_B1", "axi_PG_B1")
+
+
+## Lookups ----
+
+# Cli chromosome type (X = scaffold_2, autosomes = scaffolds 1-18 except 2, else NA)
+chr_cli <- read_tsv(CLI_BED, col_names = c("chrom", "start", "end", "gene_id", "score", "strand")) %>%
+  mutate(gene_id = str_remove(gene_id, "\\.t\\d+$"),
+         ChrType = case_when(chrom == "scaffold_2"                 ~ "X",
+                             chrom %in% paste0("scaffold_", 1:18) ~ "Autosomes",
+                             TRUE                                 ~ NA_character_)) %>%
+  distinct(gene_id, .keep_all = TRUE) %>%
+  select(gene_id, ChrType)
+
+# OG -> Cli gene -> ChrType
+og_cli <- read_tsv(file.path(ORTHO_DIR, "Orthogroups.tsv"))
+colnames(og_cli) <- str_remove(colnames(og_cli), "_AGcombined.*$")
+og_cli <- og_cli %>%
+  dplyr::rename(cli = cli_superscf) %>%
+  select(Orthogroup, cli) %>%
+  mutate(cli = str_remove(cli, "\\.t\\d+$")) %>%
+  left_join(chr_cli, by = c("cli" = "gene_id"))
+
+# Cli sex-bias labels per tissue (gonads used for ovaries)
+sb_lookup <- bind_rows(
+  read_tsv(file.path(SB_DIR, "DEG_MvF_legs_cli_sexual.tsv"))   %>% mutate(tissue = "legs"),
+  read_tsv(file.path(SB_DIR, "DEG_MvF_gonads_cli_sexual.tsv")) %>% mutate(tissue = "ovaries")) %>%
+  select(gene_id, sex_bias, tissue)
+
+# Helper: count OGs in a set (total, X, autosomes, unplaced/no chromosome)
+count_ogs <- function(step, tissue, ogs) {
+  og_cli %>%
+    filter(Orthogroup %in% ogs) %>%
+    summarise(Step = step, Tissue = tissue, Total = n(),
+              X = sum(ChrType == "X", na.rm = TRUE),
+              Autosomes = sum(ChrType == "Autosomes", na.rm = TRUE),
+              Unplaced = sum(is.na(ChrType)))
+}
+
+
+## Step 1. All OrthoFinder OGs ----
+gene_counts <- read_tsv(file.path(ORTHO_DIR, "Orthogroups.GeneCount.tsv"))
+colnames(gene_counts) <- str_remove(colnames(gene_counts), "_AGcombined.*$")
+gene_counts <- gene_counts %>% dplyr::rename(cli = cli_superscf, axg_B = axg_A3_B)
+
+s1 <- gene_counts$Orthogroup
+# X/autosome not meaningful here (multi-copy OGs), Total only
+
+
+## Step 2. Single-copy in all three B haps + Cli ----
+s2 <- gene_counts %>%
+  filter(axg_B == 1, axp_B == 1, axi_B1 == 1, cli == 1) %>%
+  pull(Orthogroup)
+
+
+## Step 3. Present in all count tables (B haps + Cli) ----
+ogset2_tabs <- readRDS(file.path(BASE, "ortho_tables", "ogset2_counts.rds"))
+s3 <- rownames(ogset2_tabs$cli)
+
+
+## Step 4. DESeq2 prefilter (>= 10 counts in >= smallest group size) ----
+cd2 <- readRDS(file.path(BASE, "ortho_tables", "ogset2_coldata.rds"))
+
+s4 <- list()
+s4_lineage <- list()
+for (tis in c("legs", "ovaries")) {
+  cli_cols  <- rownames(cd2$cli)[cd2$cli$tissue == tis]
+  keep_list <- list()
+  for (lin in lineages) {
+    par_cols <- rownames(cd2[[lin]])[cd2[[lin]]$tissue == tis]
+    cts      <- cbind(ogset2_tabs[[lin]][, par_cols], ogset2_tabs$cli[, cli_cols])
+    n_min    <- min(length(par_cols), length(cli_cols))
+    keep_list[[lin]] <- rownames(cts)[rowSums(cts >= 10) >= n_min]
+    s4_lineage[[paste(tis, lin)]] <- tibble(Tissue = tis, Lineage = lin, N_OG = length(keep_list[[lin]]))
+  }
+  s4[[tis]] <- Reduce(union, keep_list)   # kept in at least one lineage
+}
+
+
+## Step 5. Cli gene has a sex-bias label in that tissue ----
+s5 <- list()
+for (tis in c("legs", "ovaries")) {
+  sb_genes  <- sb_lookup$gene_id[sb_lookup$tissue == tis]
+  s5[[tis]] <- og_cli %>%
+    filter(Orthogroup %in% s4[[tis]], cli %in% sb_genes) %>%
+    pull(Orthogroup)
+}
+
+
+## Step 6. DESeq2 results with sex bias and B-hap ChrType (res_ogset2_sb_chr.rds) ----
+res <- readRDS(file.path(BASE, "ogset2_common_B_cli", "results", "res_ogset2_sb_chr.rds"))
+
+s6 <- list()
+for (tis in c("legs", "ovaries")) {
+  s6[[tis]] <- res %>% filter(tissue == tis) %>% pull(Orthogroup) %>% unique()
+}
+
+
+## Step 7. Concordant X assignment between Cli (scf 1-18) and all B haps ----
+og_conc <- res %>%
+  left_join(chr_cli %>% dplyr::rename(ChrType_cli = ChrType), by = c("cli" = "gene_id")) %>%
+  group_by(Orthogroup) %>%
+  summarise(ok = !is.na(dplyr::first(ChrType_cli)) &
+              n_distinct(ChrType) == 1 &
+              dplyr::first(ChrType_cli) == dplyr::first(ChrType),
+            .groups = "drop") %>%
+  filter(ok) %>%
+  pull(Orthogroup)
+
+s7 <- list()
+for (tis in c("legs", "ovaries")) {
+  s7[[tis]] <- intersect(s6[[tis]], og_conc)
+}
+
+
+## Step 8. Expression filter (>= 1 in both B and Cli) = model input ----
+dat_final <- res %>%
+  filter(Orthogroup %in% og_conc,
+         !is.na(log2FoldChange), !is.na(sex_bias), baseMean > 0,
+         mean_norm_obligate_partheno >= EXPR_MIN,
+         mean_norm_sexual >= EXPR_MIN)
+
+s8 <- list()
+for (tis in c("legs", "ovaries")) {
+  s8[[tis]] <- dat_final %>% filter(tissue == tis) %>% pull(Orthogroup) %>% unique()
+}
+
+
+## Combine into one table ----
+og_trace <- bind_rows(
+  count_ogs("1. All OrthoFinder OGs",                 "all",     s1),
+  count_ogs("2. Single-copy in B haps + Cli",         "all",     s2),
+  count_ogs("3. Present in all count tables",         "all",     s3),
+  count_ogs("4. DESeq2 prefilter (>= 1 lineage)",     "legs",    s4$legs),
+  count_ogs("4. DESeq2 prefilter (>= 1 lineage)",     "ovaries", s4$ovaries),
+  count_ogs("5. Cli sex-bias label",                  "legs",    s5$legs),
+  count_ogs("5. Cli sex-bias label",                  "ovaries", s5$ovaries),
+  count_ogs("6. DESeq2 results + B ChrType",          "legs",    s6$legs),
+  count_ogs("6. DESeq2 results + B ChrType",          "ovaries", s6$ovaries),
+  count_ogs("7. Concordant X assignment",             "legs",    s7$legs),
+  count_ogs("7. Concordant X assignment",             "ovaries", s7$ovaries),
+  count_ogs("8. Expression filter (model input)",     "legs",    s8$legs),
+  count_ogs("8. Expression filter (model input)",     "ovaries", s8$ovaries))
+
+og_trace %>% print(n = Inf)
+
+# OGs kept per lineage after the DESeq2 prefilter
+bind_rows(s4_lineage) %>% pivot_wider(names_from = Tissue, values_from = N_OG)
+
+# Final OGs per sex-bias class x ChrType (model input)
+dat_final %>%
+  left_join(chr_cli %>% dplyr::rename(ChrType_cli = ChrType), by = c("cli" = "gene_id")) %>%
+  distinct(tissue, Orthogroup, sex_bias, ChrType_cli) %>%
+  dplyr::count(tissue, ChrType_cli, sex_bias) %>%
+  pivot_wider(names_from = ChrType_cli, values_from = n)
+
+write_csv(og_trace, file.path(BASE, "OG_trace_filter_steps.csv"))
+
+
+
 
 # 5. Explore -------------------------------------------------------------------
 
@@ -558,29 +734,29 @@ write_csv(re_ovary, file.path(OV_DIR, "random_effects_LRT.csv"))
 # expected); the LRTs are still correct and emmeans returns nonEst for that cell.
 
 ## a. DISCONTINUED: Models with lbm ----
-m1_ovary <- lmer(lfc ~ sex_bias * ChrType * population + lbm + (1 | OG), data = dat_ovary)
+#m1_ovary <- lmer(lfc ~ sex_bias * ChrType * population + lbm + (1 | OG), data = dat_ovary)
+#
+#m2_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
+ #                  sex_bias:ChrType + sex_bias:population + ChrType:population +
+  #                 lbm + (1 | OG), data = dat_ovary)
 
-m2_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
-                   sex_bias:ChrType + sex_bias:population + ChrType:population +
-                   lbm + (1 | OG), data = dat_ovary)
+#m3_ovary <- lmer(lfc ~ sex_bias * ChrType + population + lbm + (1 | OG), data = dat_ovary)
 
-m3_ovary <- lmer(lfc ~ sex_bias * ChrType + population + lbm + (1 | OG), data = dat_ovary)
+#m4_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
+ #                  sex_bias:ChrType + sex_bias:population + lbm + (1 | OG), data = dat_ovary)
 
-m4_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
-                   sex_bias:ChrType + sex_bias:population + lbm + (1 | OG), data = dat_ovary)
+#m5_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
+ #                  sex_bias:population + lbm + (1 | OG), data = dat_ovary)
 
-m5_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
-                   sex_bias:population + lbm + (1 | OG), data = dat_ovary)
+#m6_ovary <- lmer(lfc ~ sex_bias + ChrType + population + lbm + (1 | OG), data = dat_ovary)
 
-m6_ovary <- lmer(lfc ~ sex_bias + ChrType + population + lbm + (1 | OG), data = dat_ovary)
+#m7_ovary <- lmer(lfc ~ ChrType + population + lbm + (1 | OG), data = dat_ovary)
 
-m7_ovary <- lmer(lfc ~ ChrType + population + lbm + (1 | OG), data = dat_ovary)
+#m8_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
+ #                  ChrType:population + lbm + (1 | OG), data = dat_ovary)
 
-m8_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
-                   ChrType:population + lbm + (1 | OG), data = dat_ovary)
-
-m9_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
-                   sex_bias:ChrType + ChrType:population + lbm + (1 | OG), data = dat_ovary)
+#m9_ovary <- lmer(lfc ~ sex_bias + ChrType + population +
+ #                  sex_bias:ChrType + ChrType:population + lbm + (1 | OG), data = dat_ovary)
 
 
 # LRT
@@ -650,8 +826,6 @@ car::Anova(m9_ovary_nolbm, type = 2)
 
 # Save LRT results to excel
 model_list_ovary <- list(
-  "m1" = m1_ovary, "m2" = m2_ovary, "m3" = m3_ovary, "m4" = m4_ovary, "m5" = m5_ovary,
-  "m6" = m6_ovary, "m7" = m7_ovary, "m8" = m8_ovary, "m9" = m9_ovary,
   "m1_nolbm" = m1_ovary_nolbm, "m2_nolbm" = m2_ovary_nolbm, "m3_nolbm" = m3_ovary_nolbm,
   "m4_nolbm" = m4_ovary_nolbm, "m5_nolbm" = m5_ovary_nolbm, "m6_nolbm" = m6_ovary_nolbm,
   "m7_nolbm" = m7_ovary_nolbm, "m8_nolbm" = m8_ovary_nolbm, "m9_nolbm" = m9_ovary_nolbm
@@ -1052,8 +1226,6 @@ anova(m9_legs, m9_legs_nolbm)
 
 # Save LRT results to excel
 model_list_legs <- list(
-  "m1" = m1_legs, "m2" = m2_legs, "m3" = m3_legs, "m4" = m4_legs, "m5" = m5_legs,
-  "m6" = m6_legs, "m7" = m7_legs, "m8" = m8_legs, "m9" = m9_legs,
   "m1_nolbm" = m1_legs_nolbm, "m2_nolbm" = m2_legs_nolbm, "m3_nolbm" = m3_legs_nolbm,
   "m4_nolbm" = m4_legs_nolbm, "m5_nolbm" = m5_legs_nolbm, "m6_nolbm" = m6_legs_nolbm,
   "m7_nolbm" = m7_legs_nolbm, "m8_nolbm" = m8_legs_nolbm, "m9_nolbm" = m9_legs_nolbm
@@ -1183,11 +1355,14 @@ anova_m4n_lg <- as.data.frame(car::Anova(m4_legs_nolbm, type = 2)) %>%
   rownames_to_column("Term") %>%
   dplyr::transmute(Tissue = "Legs", Model = "m4_legs_nolbm", Term,
                    Chisq = round(Chisq, 2), Df,
-                   P = ifelse(`Pr(>Chisq)` < 0.001, "<0.001", sprintf("%.3f", `Pr(>Chisq)`)),
+                   P = ifelse(`Pr(>Chisq)` < 0.001,
+                              formatC(`Pr(>Chisq)`, format = "e", digits = 2),
+                              sprintf("%.3f", `Pr(>Chisq)`)),
                    Significant = dplyr::case_when(`Pr(>Chisq)` < 0.001 ~ "***",
                                                   `Pr(>Chisq)` < 0.01  ~ "**",
                                                   `Pr(>Chisq)` < 0.05  ~ "*",
                                                   TRUE                 ~ "ns."))
+
 anova_m4n_lg
 
 fit_m4n_lg <- tibble(
@@ -1303,6 +1478,93 @@ tab_model(m4_ovary_nolbm, m4_legs_nolbm,
           show.obs   = TRUE,
           show.ngroups = TRUE,
           file       = file.path(OUT_DIR, "m4_nolbm_models.html"))
+
+
+
+
+# All plots in landscape --------------------------------------------------
+
+## Forest plots in Parker et al. 2019 style, with n per point ----
+library(patchwork)
+
+# Number of orthologs per tissue x population x sex-bias x ChrType (model input)
+n_df <- dat %>%
+  dplyr::count(tissue, population, sex_bias, ChrType, name = "n") %>%
+  filter(sex_bias != "unbiased") %>%
+  mutate(tissue     = str_to_sentence(as.character(tissue)),
+         population = dplyr::recode(as.character(population),
+                                    AXI_PG = "AXI-PG", AXI_WB = "AXI-WB", AXP_WB = "AXP", AXG = "AXG"),
+         sex_bias   = as.character(sex_bias),
+         ChrType    = as.character(ChrType))
+
+forest_both <- bind_rows(
+  forest_plot_lg %>% mutate(tissue = "Legs"),
+  forest_plot_ov %>% mutate(tissue = "Ovaries")) %>%
+  mutate(across(c(tissue, population, sex_bias, ChrType), as.character)) %>%
+  left_join(n_df, by = c("tissue", "population", "sex_bias", "ChrType")) %>%
+  mutate(tissue     = factor(tissue, levels = c("Legs", "Ovaries")),
+         population = factor(population, levels = c("AXI-PG", "AXI-WB", "AXP", "AXG")),
+         sex_bias   = factor(sex_bias, levels = c("male-biased", "female-biased")),
+         ChrType    = factor(ChrType, levels = c("Autosomes", "X")))
+
+forest_both %>% select(tissue, ChrType, population, sex_bias, n)   # check n joined (no NAs)
+
+dodge <- position_dodge(width = 0.6)
+
+forest_figs <- list()
+for (chr in c("Autosomes", "X")) {
+  
+  forest_figs[[chr]] <- ggplot(filter(forest_both, ChrType == chr),
+                               aes(population, estimate, colour = sex_bias)) +
+    geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
+    geom_pointrange(aes(ymin = asymp.LCL, ymax = asymp.UCL),
+                    position = dodge, size = 0.4, linewidth = 0.7) +
+    geom_text(aes(y = Inf, label = stars),                            # stars along the top
+              position = dodge, vjust = 1.2, size = 4.5, show.legend = FALSE) +
+    geom_text(aes(y = -Inf, label = paste0("n=", n)),                 # n along the bottom
+              position = dodge, vjust = -0.6, size = 2.8, show.legend = FALSE) +
+    scale_colour_manual(values = sb_cols[c("male-biased", "female-biased")],
+                        labels = c("male-biased" = "Male-biased", "female-biased" = "Female-biased"),
+                        drop = FALSE) +
+    scale_y_continuous(expand = expansion(mult = c(0.15, 0.15))) +    # room for both label rows
+    facet_grid(~ tissue, scales = "free_x", space = "free_x") +
+    labs(title = chr, x = NULL, y = expression("Log"[2]*"FC relative to unbiased"), colour = NULL) +
+    theme_bw(base_size = 12) +
+    theme(plot.title       = element_text(face = "bold", hjust = 0.5),
+          strip.background = element_rect(fill = "grey90", colour = NA),
+          strip.text       = element_text(face = "bold", size = 12),
+          axis.text        = element_text(colour = "black"),
+          panel.spacing    = unit(0.8, "lines"),
+          legend.position  = "right")
+}
+
+## Both on one landscape page (autosomes top, X bottom) ----
+fig_forest_page <- (forest_figs$Autosomes / forest_figs$X) +
+  plot_layout(guides = "collect") &
+  theme(legend.position = "right")
+
+fig_forest_page
+
+ggsave(file.path(CB_DIR, "forest_m4n_autosomes_X.pdf"), fig_forest_page,
+       width = 11.7, height = 8.3)      # A4 landscape
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

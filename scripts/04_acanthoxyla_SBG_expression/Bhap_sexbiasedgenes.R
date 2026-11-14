@@ -10,7 +10,6 @@ library(ggstatsplot)
 # ortholog sets:
 #   ogset1_pairwise      - OGs shared between THAT lineage's B hap and CLI only
 #   ogset2_common_B_cli  - OGs common across ALL B haps + CLI
-#   ogset3_common_AB_cli - OGs common across ALL A haps + ALL B haps + CLI
 # Ortholog table is built directly from raw OrthoFinder output (no
 # pre-made SCO file needed).
 
@@ -49,16 +48,8 @@ axp_B_vcf_counts     <- clean_one_file_vcf(file.path(COUNT_DIR, "axp_B_eagleVCF_
 axi_WB_B1_vcf_counts <- clean_one_file_vcf(file.path(COUNT_DIR, "axi_WB_B1_eagleVCF_gene_counts.txt"))
 axi_PG_B1_vcf_counts <- clean_one_file_vcf(file.path(COUNT_DIR, "axi_PG_B1_eagleVCF_gene_counts.txt"))
 
-# A haplotype counts -- needed ONLY to compute the ogset3 common-OG list,
-# not used in any DESeq2 comparison here
-axg_A1_vcf_counts    <- clean_one_file_vcf(file.path(COUNT_DIR, "axg_A1_eagleVCF_gene_counts.txt"))
-axp_A1_vcf_counts    <- clean_one_file_vcf(file.path(COUNT_DIR, "axp_A1_eagleVCF_gene_counts.txt"))
-axi_WB_A_vcf_counts  <- clean_one_file_vcf(file.path(COUNT_DIR, "axi_WB_A_eagleVCF_gene_counts.txt"))
-axi_PG_A_vcf_counts  <- clean_one_file_vcf(file.path(COUNT_DIR, "axi_PG_A_eagleVCF_gene_counts.txt"))
-
 # Restrict AXP to WB population only
 axp_B_vcf_counts  <- axp_B_vcf_counts  %>% select(Geneid, Chr, Start, End, Strand, Length, matches("^AXP-WB-"))
-axp_A1_vcf_counts <- axp_A1_vcf_counts %>% select(Geneid, Chr, Start, End, Strand, Length, matches("^AXP-WB-"))
 
 
 # 2. Load OG counts ---------------------------------------------------------------
@@ -89,15 +80,6 @@ ogset2_common_B_cli <- gene_counts %>%
   pull(Orthogroup)
 cat("ogset2 common B haps + cli OGs:", length(ogset2_common_B_cli), "\n") #12690
 
-## ogset3: single copy across all A haps + all B haps + Cli ----
-ogset3_common_AB_cli <- gene_counts %>%
-  filter(axg_A1 == 1, axg_B == 1,
-         axp_A1 == 1, axp_B == 1,
-         axi_A  == 1, axi_B1 == 1,
-         cli    == 1) %>%
-  pull(Orthogroup)
-cat("ogset3 common A+B haps + cli OGs:", length(ogset3_common_AB_cli), "\n") #9935
-
 
 # 3. Pull gene IDs for the three OG sets from the full Orthogroups table -------
 
@@ -112,19 +94,55 @@ orthogroups_full <- orthogroups_full %>%
   dplyr::rename(cli = cli_superscf, axg_B = axg_A3_B) %>%
   mutate(across(-Orthogroup, ~stringr::str_remove(.x, "\\.t\\d+$")))
 
+## Map OrthoFinder transcript IDs to count-table gene IDs ----
+# GeMoMa genes have gene_id "gene_N" in the GTF and count tables, but a
+# transcript name (e.g. "bacillus_bacillus_rna-XM_063362518.1_R7") in the
+# proteins, OrthoFinder and bed files. ANNEVO genes already match after
+# removing ".t1". Lookup (transcript -> gene) is built from each GTF.
+GTF_CLI      <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/cli/cli_superscf_annevo_gemoma_combined.gtf"
+GTF_DIR_HAPS <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/haps_no_unlocs"  
+
+gtf_files <- c(cli    = GTF_CLI,
+               axg_B  = file.path(GTF_DIR_HAPS, "axg_B_AGcombined_NoUnloc.gtf"),    
+               axp_B  = file.path(GTF_DIR_HAPS, "axp_B_AGcombined_NoUnloc.gtf"),
+               axi_B1 = file.path(GTF_DIR_HAPS, "axi_B1_AGcombined_NoUnloc.gtf"))
+file.exists(gtf_files)   # all must be TRUE
+
+read_tx2gene <- function(gtf_path) {
+  read_tsv(gtf_path, col_names = FALSE, comment = "#", quote = "",
+           col_types = cols(.default = "c")) %>%
+    filter(str_detect(X9, "transcript_id")) %>%
+    transmute(tx_id   = str_remove(str_match(X9, 'transcript_id "([^"]+)"')[, 2], "\\.t\\d+$"),
+              gene_id = str_match(X9, 'gene_id "([^"]+)"')[, 2]) %>%
+    distinct(tx_id, .keep_all = TRUE)
+}
+tx2gene <- map(gtf_files, read_tx2gene)
+
+# Replace transcript IDs with gene IDs (unchanged if no match, e.g. ANNEVO genes)
+to_gene_id <- function(ids, lookup) coalesce(lookup$gene_id[match(ids, lookup$tx_id)], ids)
+
+for (col in names(tx2gene)) {
+  orthogroups_full[[col]] <- to_gene_id(orthogroups_full[[col]], tx2gene[[col]])
+}
+
+# Check: ogset2 IDs now found in the count tables (should be ~1)
+og2_ids <- orthogroups_full %>% filter(Orthogroup %in% ogset2_common_B_cli)
+c(cli    = mean(og2_ids$cli    %in% cli_female_sexual_counts$Geneid),
+  axg_B  = mean(og2_ids$axg_B  %in% axg_B_vcf_counts$Geneid),
+  axp_B  = mean(og2_ids$axp_B  %in% axp_B_vcf_counts$Geneid),
+  axi_B1 = mean(og2_ids$axi_B1 %in% axi_WB_B1_vcf_counts$Geneid))
+
 # extracting geneIDs per hap
 ortho_ogset1_axg_B  <- orthogroups_full %>% filter(Orthogroup %in% ogset1_axg_B)
 ortho_ogset1_axp_B  <- orthogroups_full %>% filter(Orthogroup %in% ogset1_axp_B)
 ortho_ogset1_axi_B1 <- orthogroups_full %>% filter(Orthogroup %in% ogset1_axi_B1)
 
 ortho_ogset2 <- orthogroups_full %>% filter(Orthogroup %in% ogset2_common_B_cli)
-ortho_ogset3 <- orthogroups_full %>% filter(Orthogroup %in% ogset3_common_AB_cli)
 
-cat("ortho_ogset1_axg_B:",  nrow(ortho_ogset1_axg_B),  "rows\n")
-cat("ortho_ogset1_axp_B:",  nrow(ortho_ogset1_axp_B),  "rows\n")
-cat("ortho_ogset1_axi_B1:", nrow(ortho_ogset1_axi_B1), "rows\n")
-cat("ortho_ogset2:", nrow(ortho_ogset2), "rows\n")
-cat("ortho_ogset3:", nrow(ortho_ogset3), "rows\n")
+cat("ortho_ogset1_axg_B:",  nrow(ortho_ogset1_axg_B),  "rows\n") #14992
+cat("ortho_ogset1_axp_B:",  nrow(ortho_ogset1_axp_B),  "rows\n") #15151
+cat("ortho_ogset1_axi_B1:", nrow(ortho_ogset1_axi_B1), "rows\n") #15520
+cat("ortho_ogset2:", nrow(ortho_ogset2), "rows\n") #12690
 
 # Save ogset2 orthogroup table ----
 # list columns (if any) are collapsed to "g1, g2" so the file is plain text
@@ -137,21 +155,19 @@ write_tsv(ortho_ogset2_out,
 
 # DISCONTINUED 4. Remove the non-reciprocal monophyly gene set in all five ortholog tables --------------------
 
-og_remove <- readLines("/nesi/nobackup/ga02470/gene_trees/rephasing_HEB_OGgenes/OGs_to_remove_from_DESeq2.txt")
-og_remove <- og_remove[og_remove != ""]
-cat("OGs flagged non-monophyletic:", length(og_remove), "\n") #998
+#og_remove <- readLines("/nesi/nobackup/ga02470/gene_trees/rephasing_HEB_OGgenes/OGs_to_remove_from_DESeq2.txt")
+#og_remove <- og_remove[og_remove != ""]
+#cat("OGs flagged non-monophyletic:", length(og_remove), "\n") #998
 
-ortho_ogset1_axg_B  <- ortho_ogset1_axg_B  %>% filter(!Orthogroup %in% og_remove)
-ortho_ogset1_axp_B  <- ortho_ogset1_axp_B  %>% filter(!Orthogroup %in% og_remove)
-ortho_ogset1_axi_B1 <- ortho_ogset1_axi_B1 %>% filter(!Orthogroup %in% og_remove)
-ortho_ogset2        <- ortho_ogset2        %>% filter(!Orthogroup %in% og_remove)
-ortho_ogset3        <- ortho_ogset3        %>% filter(!Orthogroup %in% og_remove)
+#ortho_ogset1_axg_B  <- ortho_ogset1_axg_B  %>% filter(!Orthogroup %in% og_remove)
+#ortho_ogset1_axp_B  <- ortho_ogset1_axp_B  %>% filter(!Orthogroup %in% og_remove)
+#ortho_ogset1_axi_B1 <- ortho_ogset1_axi_B1 %>% filter(!Orthogroup %in% og_remove)
+#ortho_ogset2        <- ortho_ogset2        %>% filter(!Orthogroup %in% og_remove)
 
-cat("ortho_ogset1_axg_B (post filter):",  nrow(ortho_ogset1_axg_B),  "\n") #14007
-cat("ortho_ogset1_axp_B (post filter):",  nrow(ortho_ogset1_axp_B),  "\n") #14166
-cat("ortho_ogset1_axi_B1 (post filter):", nrow(ortho_ogset1_axi_B1), "\n") #14235
-cat("ortho_ogset2 (post filter):", nrow(ortho_ogset2), "\n") #11705
-cat("ortho_ogset3 (post filter):", nrow(ortho_ogset3), "\n") #8950
+#cat("ortho_ogset1_axg_B (post filter):",  nrow(ortho_ogset1_axg_B),  "\n") #14007
+#cat("ortho_ogset1_axp_B (post filter):",  nrow(ortho_ogset1_axp_B),  "\n") #14166
+#cat("ortho_ogset1_axi_B1 (post filter):", nrow(ortho_ogset1_axi_B1), "\n") #14235
+#cat("ortho_ogset2 (post filter):", nrow(ortho_ogset2), "\n") #11705
 
 
 # 5. Subset raw counts to orthologs, enforcing common OGs actually present -----
@@ -200,9 +216,9 @@ axi_WB_B1_counts_ogset1  <- ogset1_axi_B1_tabs$axi_WB_B1
 axi_PG_B1_counts_ogset1  <- ogset1_axi_B1_tabs$axi_PG_B1
 cli_counts_ogset1_axi_B1 <- ogset1_axi_B1_tabs$cli
 
-cat("ogset1 shared OGs - axg_B:",  nrow(axg_B_counts_ogset1),     "\n") #12693
-cat("ogset1 shared OGs - axp_B:",  nrow(axp_B_counts_ogset1),     "\n") #14155 
-cat("ogset1 shared OGs - axi_B1:", nrow(axi_WB_B1_counts_ogset1), "\n") #14167 
+cat("ogset1 shared OGs - axg_B:",  nrow(axg_B_counts_ogset1),     "\n") #13605
+cat("ogset1 shared OGs - axp_B:",  nrow(axp_B_counts_ogset1),     "\n") #15151
+cat("ogset1 shared OGs - axi_B1:", nrow(axi_WB_B1_counts_ogset1), "\n") #15220
 
 
 ## ogset2: common across all 3 B haps + cli ----
@@ -218,22 +234,7 @@ axp_B_counts_ogset2     <- ogset2_tabs$axp_B
 axi_WB_B1_counts_ogset2 <- ogset2_tabs$axi_WB_B1
 axi_PG_B1_counts_ogset2 <- ogset2_tabs$axi_PG_B1
 cli_counts_ogset2       <- ogset2_tabs$cli
-cat("ogset2 shared OGs:", nrow(axg_B_counts_ogset2), "\n") #10752 
-
-## ogset3: common across all 3 B haps + cli (ortho table already required A haps too) ----
-ogset3_tabs <- build_common_ortho_set(
-  list(axg_B = axg_B_vcf_counts, axp_B = axp_B_vcf_counts,
-       axi_WB_B1 = axi_WB_B1_vcf_counts, axi_PG_B1 = axi_PG_B1_vcf_counts,
-       cli = cli_female_sexual_counts),
-  ortho_ogset3,
-  c(axg_B = "axg_B", axp_B = "axp_B", axi_WB_B1 = "axi_B1", axi_PG_B1 = "axi_B1", cli = "cli")
-)
-axg_B_counts_ogset3     <- ogset3_tabs$axg_B
-axp_B_counts_ogset3     <- ogset3_tabs$axp_B
-axi_WB_B1_counts_ogset3 <- ogset3_tabs$axi_WB_B1
-axi_PG_B1_counts_ogset3 <- ogset3_tabs$axi_PG_B1
-cli_counts_ogset3       <- ogset3_tabs$cli
-cat("ogset3 shared OGs:", nrow(axg_B_counts_ogset3), "\n") #8638 
+cat("ogset2 shared OGs:", nrow(axg_B_counts_ogset2), "\n") #11452
 
 
 ## Save the ortho-subsetted count tables so they can be reloaded later ----
@@ -241,7 +242,6 @@ saveRDS(ogset1_axg_B_tabs,  file.path(OUT_DIR, "ortho_tables", "ogset1_axg_B_cou
 saveRDS(ogset1_axp_B_tabs,  file.path(OUT_DIR, "ortho_tables", "ogset1_axp_B_counts.rds"))
 saveRDS(ogset1_axi_B1_tabs, file.path(OUT_DIR, "ortho_tables", "ogset1_axi_B1_counts.rds"))
 saveRDS(ogset2_tabs,        file.path(OUT_DIR, "ortho_tables", "ogset2_counts.rds"))
-saveRDS(ogset3_tabs,        file.path(OUT_DIR, "ortho_tables", "ogset3_counts.rds"))
 
 
 # 6. colData -------------------------------------------------------------------
@@ -272,13 +272,6 @@ coldata_axi_WB_B1_ogset2 <- make_coldata(axi_WB_B1_counts_ogset2, "obligate_part
 coldata_axi_PG_B1_ogset2 <- make_coldata(axi_PG_B1_counts_ogset2, "obligate_partheno")
 coldata_cli_ogset2       <- make_coldata(cli_counts_ogset2,       "sexual")
 
-## ogset3: shared cli table across all lineages ----
-coldata_axg_B_ogset3     <- make_coldata(axg_B_counts_ogset3,     "obligate_partheno")
-coldata_axp_B_ogset3     <- make_coldata(axp_B_counts_ogset3,     "obligate_partheno")
-coldata_axi_WB_B1_ogset3 <- make_coldata(axi_WB_B1_counts_ogset3, "obligate_partheno")
-coldata_axi_PG_B1_ogset3 <- make_coldata(axi_PG_B1_counts_ogset3, "obligate_partheno")
-coldata_cli_ogset3       <- make_coldata(cli_counts_ogset3,       "sexual")
-
 
 ## Save the colData tables alongside the count tables ----
 saveRDS(
@@ -294,18 +287,12 @@ saveRDS(
        cli = coldata_cli_ogset2),
   file.path(OUT_DIR, "ortho_tables", "ogset2_coldata.rds")
 )
-saveRDS(
-  list(axg_B = coldata_axg_B_ogset3, axp_B = coldata_axp_B_ogset3,
-       axi_WB_B1 = coldata_axi_WB_B1_ogset3, axi_PG_B1 = coldata_axi_PG_B1_ogset3,
-       cli = coldata_cli_ogset3),
-  file.path(OUT_DIR, "ortho_tables", "ogset3_coldata.rds")
-)
 
 
 # 7. Output folders --------------------------------------------------------------
 
 OUT_DIR <- "/nesi/nobackup/ga02470/sex_chromosome/partheno_sbg_expression/B_vs_Cli/"
-og_set_names <- c("ogset1_pairwise", "ogset2_common_B_cli", "ogset3_common_AB_cli")
+og_set_names <- c("ogset1_pairwise", "ogset2_common_B_cli")
 
 for (og in og_set_names) {
   dir.create(file.path(OUT_DIR, og, "results"), showWarnings = FALSE, recursive = TRUE)
@@ -340,7 +327,9 @@ build_chrtype_lookup <- function(ortho_df) {
   
   ann <- ortho_df %>%
     left_join(cli_female_sexual_counts %>% select(Geneid, cli_scaffold = Chr), by = c("cli" = "Geneid")) %>%
-    mutate(cli_ChrType = ifelse(cli_scaffold == "scaffold_2", "X", "Autosomes"))
+    mutate(cli_ChrType = case_when(cli_scaffold == "scaffold_2"                 ~ "X",
+                                   cli_scaffold %in% paste0("scaffold_", 1:18) ~ "Autosomes",
+                                   TRUE                                       ~ NA_character_))
   
   b_cols <- intersect(c("axg_B", "axp_B", "axi_B1"), colnames(ortho_df))
   
@@ -364,7 +353,6 @@ chrtype_lookup_ogset1_axg_B  <- build_chrtype_lookup(ortho_ogset1_axg_B)
 chrtype_lookup_ogset1_axp_B  <- build_chrtype_lookup(ortho_ogset1_axp_B)
 chrtype_lookup_ogset1_axi_B1 <- build_chrtype_lookup(ortho_ogset1_axi_B1)
 chrtype_lookup_ogset2        <- build_chrtype_lookup(ortho_ogset2)
-chrtype_lookup_ogset3        <- build_chrtype_lookup(ortho_ogset3)
 
 
 # 10. ChrType annotation (X vs Autosomes) -- via bed files, not gene-ID prefix ---
@@ -377,10 +365,11 @@ chrtype_lookup_ogset3        <- build_chrtype_lookup(ortho_ogset3)
 BED_DIR_CLI  <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/cli"
 BED_DIR_HAPS <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/haps_no_unlocs"
 
-build_chrtype_from_bed <- function(bed_path, x_pattern) {
+build_chrtype_from_bed <- function(bed_path, x_pattern, keep_chroms = NULL) {
   bed <- read_delim(bed_path, delim = "\t",
                     col_names = c("chrom","start","end","gene_id","score","strand"),
                     col_types = cols())
+  if (!is.null(keep_chroms)) bed <- bed %>% filter(chrom %in% keep_chroms)   # Cli: scf 1-18 only
   bed %>%
     mutate(gene_id = str_remove(gene_id, "\\.t\\d+$"),
            ChrType = ifelse(grepl(x_pattern, chrom), "X", "Autosomes")) %>%
@@ -388,10 +377,17 @@ build_chrtype_from_bed <- function(bed_path, x_pattern) {
     select(gene_id, ChrType)
 }
 
-chrtype_cli    <- build_chrtype_from_bed(file.path(BED_DIR_CLI,  "cli_superscf_AGcombined.cds.bed"),  "^scaffold_2$")
+chrtype_cli    <- build_chrtype_from_bed(file.path(BED_DIR_CLI,  "cli_superscf_AGcombined.cds.bed"),  "^scaffold_2$",
+                                         keep_chroms = paste0("scaffold_", 1:18))
 chrtype_axg_B  <- build_chrtype_from_bed(file.path(BED_DIR_HAPS, "axg_B_AGcombined_NoUnloc.cds.bed"), "^chr02_")
 chrtype_axp_B  <- build_chrtype_from_bed(file.path(BED_DIR_HAPS, "axp_B_AGcombined_NoUnloc.cds.bed"), "^chr02_")
 chrtype_axi_B1 <- build_chrtype_from_bed(file.path(BED_DIR_HAPS, "axi_B1_AGcombined_NoUnloc.cds.bed"), "^chr02_")
+
+# Convert bed transcript IDs to count-table gene IDs (GeMoMa genes)
+chrtype_cli    <- chrtype_cli    %>% mutate(gene_id = to_gene_id(gene_id, tx2gene$cli))
+chrtype_axg_B  <- chrtype_axg_B  %>% mutate(gene_id = to_gene_id(gene_id, tx2gene$axg_B))
+chrtype_axp_B  <- chrtype_axp_B  %>% mutate(gene_id = to_gene_id(gene_id, tx2gene$axp_B))
+chrtype_axi_B1 <- chrtype_axi_B1 %>% mutate(gene_id = to_gene_id(gene_id, tx2gene$axi_B1))
 
 # Function to lookup chromosomes associated with gene IDs
 build_chrtype_lookup <- function(ortho_df) {
@@ -424,7 +420,6 @@ chrtype_lookup_ogset1_axg_B  <- build_chrtype_lookup(ortho_ogset1_axg_B)
 chrtype_lookup_ogset1_axp_B  <- build_chrtype_lookup(ortho_ogset1_axp_B)
 chrtype_lookup_ogset1_axi_B1 <- build_chrtype_lookup(ortho_ogset1_axi_B1)
 chrtype_lookup_ogset2        <- build_chrtype_lookup(ortho_ogset2)
-chrtype_lookup_ogset3        <- build_chrtype_lookup(ortho_ogset3)
 
 
 # 10. DESeq2: B vs Cli per lineage x tissue -------------------------------------
@@ -681,6 +676,12 @@ og_long <- og_long %>%
   separate_rows(gene_id, sep = ",\\s*") %>%
   mutate(gene_id = str_remove(gene_id, "\\.t\\d+$"))
 
+# Convert transcript IDs to count-table gene IDs (GeMoMa genes)
+og_long <- og_long %>%
+  group_by(hap) %>%
+  mutate(gene_id = to_gene_id(gene_id, tx2gene[[dplyr::first(hap)]])) %>%
+  ungroup()
+
 
 ## 3. Assign OGs to Cli MBG_X ----
 mbg_X_og <- cli_mbg_X %>%
@@ -755,31 +756,6 @@ write.csv(mbg_X_summary, file.path(OUT_DIR, "cli_MBG_X_B_hap_presence.csv"), row
 
 
 
-# 13. Run ogset3 (common A+B haps + Cli) -----------------------------------------
-
-out_results_3 <- file.path(OUT_DIR, "ogset3_common_AB_cli", "results")
-
-res_ogset3_list <- list(
-  run_deseq_vs_cli(axg_B_counts_ogset3,     coldata_axg_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axg_B"),
-  run_deseq_vs_cli(axg_B_counts_ogset3,     coldata_axg_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axg_B"),
-  run_deseq_vs_cli(axp_B_counts_ogset3,     coldata_axp_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axp_B"),
-  run_deseq_vs_cli(axp_B_counts_ogset3,     coldata_axp_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axp_B"),
-  run_deseq_vs_cli(axi_WB_B1_counts_ogset3, coldata_axi_WB_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axi_WB_B1"),
-  run_deseq_vs_cli(axi_WB_B1_counts_ogset3, coldata_axi_WB_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axi_WB_B1"),
-  run_deseq_vs_cli(axi_PG_B1_counts_ogset3, coldata_axi_PG_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axi_PG_B1"),
-  run_deseq_vs_cli(axi_PG_B1_counts_ogset3, coldata_axi_PG_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axi_PG_B1")
-)
-res_ogset3_all <- bind_rows(res_ogset3_list)
-
-res_ogset3_sb <- attach_sex_bias(res_ogset3_all, ortho_ogset3) %>%
-  left_join(chrtype_lookup_ogset3, by = c("Orthogroup", "lineage")) %>%
-  filter(!is.na(ChrType))
-
-saveRDS(res_ogset3_sb, file.path(out_results_3, "res_ogset3_sb_chr.rds"))
-write.csv(res_ogset3_sb, file.path(out_results_3, "res_ogset3_sb_chr.csv"), row.names = FALSE)
-
-res_ogset3_sb %>% dplyr::count(lineage, tissue, sex_bias, ChrType)
-
 
 
 # 14. Plots: log2FC by sex-bias category per ortholog set -----------------------
@@ -828,7 +804,6 @@ make_ogset_plots <- function(df, out_plots_dir, og_set_label) {
 
 make_ogset_plots(res_ogset1_sb, file.path(OUT_DIR, "ogset1_pairwise", "plots"),      "ogset1")
 make_ogset_plots(res_ogset2_sb, file.path(OUT_DIR, "ogset2_common_B_cli", "plots"),  "ogset2")
-make_ogset_plots(res_ogset3_sb, file.path(OUT_DIR, "ogset3_common_AB_cli", "plots"), "ogset3")
 
 
 # 11b-13b. Rerun ogset1/2/3 with filter_counts = FALSE ---------------------------
@@ -867,31 +842,15 @@ res_ogset2_sb_nf <- attach_sex_bias(bind_rows(res_ogset2_list_nf), ortho_ogset2)
   left_join(chrtype_lookup_ogset2, by = c("Orthogroup", "lineage")) %>%
   filter(!is.na(ChrType))
 
-## ogset3 (common A+B haps + Cli) ----
-res_ogset3_list_nf <- list(
-  run_deseq_vs_cli(axg_B_counts_ogset3,     coldata_axg_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axg_B",     filter_counts = FALSE),
-  run_deseq_vs_cli(axg_B_counts_ogset3,     coldata_axg_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axg_B",     filter_counts = FALSE),
-  run_deseq_vs_cli(axp_B_counts_ogset3,     coldata_axp_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axp_B",     filter_counts = FALSE),
-  run_deseq_vs_cli(axp_B_counts_ogset3,     coldata_axp_B_ogset3,     cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axp_B",     filter_counts = FALSE),
-  run_deseq_vs_cli(axi_WB_B1_counts_ogset3, coldata_axi_WB_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axi_WB_B1", filter_counts = FALSE),
-  run_deseq_vs_cli(axi_WB_B1_counts_ogset3, coldata_axi_WB_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axi_WB_B1", filter_counts = FALSE),
-  run_deseq_vs_cli(axi_PG_B1_counts_ogset3, coldata_axi_PG_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "legs",    "axi_PG_B1", filter_counts = FALSE),
-  run_deseq_vs_cli(axi_PG_B1_counts_ogset3, coldata_axi_PG_B1_ogset3, cli_counts_ogset3, coldata_cli_ogset3, "ovaries", "axi_PG_B1", filter_counts = FALSE)
-)
-res_ogset3_sb_nf <- attach_sex_bias(bind_rows(res_ogset3_list_nf), ortho_ogset3) %>%
-  left_join(chrtype_lookup_ogset3, by = c("Orthogroup", "lineage")) %>%
-  filter(!is.na(ChrType))
-
 
 # 14b. Plots: log2FC by sex-bias category, per ortholog set (unfiltered) ---------
 
-for (og in c("ogset1_pairwise", "ogset2_common_B_cli", "ogset3_common_AB_cli")) {
+for (og in c("ogset1_pairwise", "ogset2_common_B_cli")) {
   dir.create(file.path(OUT_DIR, og, "plots_nofilter"), showWarnings = FALSE, recursive = TRUE)
 }
 
 make_ogset_plots(res_ogset1_sb_nf, file.path(OUT_DIR, "ogset1_pairwise", "plots_nofilter"),      "ogset1_nofilter")
 make_ogset_plots(res_ogset2_sb_nf, file.path(OUT_DIR, "ogset2_common_B_cli", "plots_nofilter"),  "ogset2_nofilter")
-make_ogset_plots(res_ogset3_sb_nf, file.path(OUT_DIR, "ogset3_common_AB_cli", "plots_nofilter"), "ogset3_nofilter")
 
 
 
@@ -1020,7 +979,6 @@ p_mbg_cpm <- grouped_ggwithinstats(
 p_mbg_cpm
 ggsave(file.path(OUT_DIR, paste0("MBG_", CHR_TYPE, "_gonads_log2CPM_CliM_CliF_Bhap.pdf")), 
        p_mbg_cpm, width = 18, height = 6)
-
 
 
 

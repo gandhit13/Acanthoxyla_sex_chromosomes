@@ -3,10 +3,10 @@ setwd("/nesi/nobackup/ga02470/mcscan")
 
 # 1. Setup ------------------------------------------------------------------
 
-RNASEQ_DIR     <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC"
+RNASEQ_DIR     <- "/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression/results_df"
 ORTHO_DIR      <- "/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups"
 HAP_DIR        <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/haps_no_unlocs"
-OUT_DIR        <- "/nesi/nobackup/ga02470/mcscan/ChrType_distribution"
+OUT_DIR        <- "/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression/ChrType_distribution"
 dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
 
 
@@ -18,8 +18,8 @@ xr_scaffolds <- c("scaffold_11", "scaffold_13", "scaffold_17")
 # 2. Cli sex-bias classification -------------------------------------------
 # from cli_sexbiasedgenes.R outputs
 
-z_legs   <- read_tsv(file.path(RNASEQ_DIR, "results_df/DEG_MvF_legs_cli_sexual.tsv"))
-z_gonads <- read_tsv(file.path(RNASEQ_DIR, "results_df/DEG_MvF_gonads_cli_sexual.tsv"))
+z_legs   <- read_tsv(file.path(RNASEQ_DIR, "DEG_MvF_legs_cli_sexual.tsv"))
+z_gonads <- read_tsv(file.path(RNASEQ_DIR, "DEG_MvF_gonads_cli_sexual.tsv"))
 
 sbg_lookup <- bind_rows(
   z_legs   %>% mutate(tissue = "Legs"),

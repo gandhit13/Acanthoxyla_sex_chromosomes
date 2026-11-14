@@ -4,7 +4,7 @@ library(DESeq2)
 library(purrr)
 library(ggstatsplot)
 
-setwd("~/00_nesi_projects/ga02470_nobackup/rnaseq_map/RNAseq_DC")
+setwd("/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression")
 
 # Input count matrix ------------------------------------------------------
 
@@ -28,9 +28,11 @@ head(raw_cli_TP)
 counts_cli_TP <- raw_cli_TP %>% 
   select(-c(Chr, Start, End, Length, Strand)) 
 
+
 counts_cli_TP <- counts_cli_TP %>% 
   as.data.frame() %>% 
-  column_to_rownames(var = "Geneid")
+  column_to_rownames(var = "Geneid") %>% 
+  dplyr::select(-matches("-A-"))
 
 head(counts_cli_TP)
 colnames(counts_cli_TP)
@@ -47,8 +49,7 @@ colData_cli_TP <- data.frame(
       str_detect(sample, "-O-") ~ "Ovaries",
       str_detect(sample, "-T-") ~ "Testes",
       str_detect(sample, "-H-") ~ "Head",
-      str_detect(sample, "-L-") ~ "Legs",
-      str_detect(sample, "-A-") ~ "Accessory_gland"
+      str_detect(sample, "-L-") ~ "Legs"
     ),
     repro_mode = "sexual"
   )
@@ -121,7 +122,7 @@ table(z_head$sex_bias)
 ##female-biased   male-biased      unbiased 
 ##222           168         12805
 
-write.table(z_head, file="./results_df/DEG_MvF_head_cli_sexual.tsv", sep = "\t", quote=F, row.names=F)
+write.table(z_head, file="./clitarchus_SBG/DEG_MvF_head_cli_sexual.tsv", sep = "\t", quote=F, row.names=F)
 
 # How many sex-biased genes
 z_head %>% filter(sex_bias == "female-biased") %>% nrow() #220
@@ -193,7 +194,7 @@ table(z_legs$sex_bias)
 ##female-biased   male-biased      unbiased 
 ##203           569         14827
 
-write.table(z_legs, file="./results_df/DEG_MvF_legs_cli_sexual.tsv", sep = "\t", quote=F, row.names=F)
+write.table(z_legs, file="./clitarchus_SBG/DEG_MvF_legs_cli_sexual.tsv", sep = "\t", quote=F, row.names=F)
 
 # How many sex-biased genes
 z_legs %>% filter(sex_bias == "female-biased") %>% nrow() #203
@@ -265,70 +266,12 @@ table(z_gonads$sex_bias)
 ##2409          2955         11833 
 
 # Save results
-write.table(z_gonads, file="./results_df/DEG_MvF_gonads_cli_sexual.tsv", sep = "\t", quote=F, row.names=F)
+write.table(z_gonads, file="./clitarchus_SBG/DEG_MvF_gonads_cli_sexual.tsv", sep = "\t", quote=F, row.names=F)
 
 # How many sex-biased genes
 z_gonads %>% filter(sex_bias == "female-biased") %>% nrow() #2409
 z_gonads %>% filter(sex_bias == "male-biased") %>% nrow() #2955
 z_gonads %>% filter(sex_bias == "unbiased") %>% nrow() #11833
-
-
-# Volcano plots for FBG, MBG, UBG --------------------------------------------
-
-sex_bias_cols <- c("unbiased"="grey85", "male-biased"="#2166AC", "female-biased"="#B2182B")
-
-# Gonads 
-p_volcano_gonads <- ggplot(data = z_gonads2, aes(x = log2FoldChange, y = -log10(padj), color = sex_bias)) +
-  geom_point(alpha = 0.6, size = 0.8) +
-  geom_hline(yintercept = -log10(0.05), linetype="dashed", colour = "grey40", linewidth = 0.4) +
-  geom_vline(xintercept = c(-2, 2), linetype="dashed", colour = "grey40", linewidth = 0.4) +
-  scale_color_manual(values = sex_bias_cols, name = "Sex bias") +
-  facet_wrap(~ChrType) +
-  theme_classic(base_size = 11) +
-  theme(legend.position = "right",
-        strip.background = element_blank(),
-        strip.text = element_text(face = "bold"),
-        plot.title = element_text(hjust = 0.5, size = 12)) +
-  labs(title = "C. hookeri Gonads",
-       x = "Log2 fold change", y = "-Log10(Padj)")
-
-ggsave("./sex_bias_cli/DESeq2_volcano_gonads.pdf", plot = p_volcano_gonads, width = 10, height = 5, dpi = 300)
-
-# Legs 
-p_volcano_legs <- ggplot(data = z_legs2, aes(x = log2FoldChange, y = -log10(padj), color = sex_bias)) +
-  geom_point(alpha = 0.6, size = 0.8) +
-  geom_hline(yintercept = -log10(0.05), linetype="dashed", colour = "grey40", linewidth = 0.4) +
-  geom_vline(xintercept = c(-2, 2), linetype="dashed", colour = "grey40", linewidth = 0.4) +
-  scale_color_manual(values = sex_bias_cols, name = "Sex bias") +
-  facet_wrap(~ChrType) +
-  theme_classic(base_size = 11) +
-  theme(legend.position = "right",
-        strip.background = element_blank(),
-        strip.text = element_text(face = "bold"),
-        plot.title = element_text(hjust = 0.5, size = 12)) +
-  labs(title = "C. hookeri Legs",
-       x = "Log2 fold change", y = "-Log10(Padj)")
-
-ggsave("./sex_bias_cli/DESeq2_volcano_legs.pdf", plot = p_volcano_legs, width = 10, height = 5, dpi = 300)
-
-# Head 
-p_volcano_head <- ggplot(data = z_head2, aes(x = log2FoldChange, y = -log10(padj), color = sex_bias)) +
-  geom_point(alpha = 0.6, size = 0.8) +
-  geom_hline(yintercept = -log10(0.05), linetype="dashed", colour = "grey40", linewidth = 0.4) +
-  geom_vline(xintercept = c(-2, 2), linetype="dashed", colour = "grey40", linewidth = 0.4) +
-  scale_color_manual(values = sex_bias_cols, name = "Sex bias") +
-  facet_wrap(~ChrType) +
-  theme_classic(base_size = 11) +
-  theme(legend.position = "right",
-        strip.background = element_blank(),
-        strip.text = element_text(face = "bold"),
-        plot.title = element_text(hjust = 0.5, size = 12)) +
-  labs(title = "C. hookeri Head",
-       x = "Log2 fold change", y = "-Log10(Padj)")
-
-ggsave("./sex_bias_cli/DESeq2_volcano_head.pdf", plot = p_volcano_head, width = 10, height = 5, dpi = 300)
-
-
 
 
 # Distribution in X vs autosomes ------------------------------------------
@@ -337,20 +280,24 @@ ggsave("./sex_bias_cli/DESeq2_volcano_head.pdf", plot = p_volcano_head, width = 
 x_scaffold_cli <- "scaffold_2"
 scaffolds_1_18 <- paste0("scaffold_", 1:18)
 
-raw_cli_TP <- read_tsv(file = "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/intermediate_df/counts_CLM_CLF-TP_clean.tsv")
+raw_cli_TP <- read_tsv(file = "/nesi/nobackup/ga02470/sex_chromosome/cli_sbg_expression/intermediate_df/counts_CLM_CLF-TP.tsv") %>%
+  mutate(Chr = map_chr(str_split(Chr, ";"), 1))
+
 annot_chr <- raw_cli_TP %>%
   mutate(ChrType = ifelse(Chr %in% x_scaffold_cli, "X", "Autosome")) %>%
   filter(Chr %in% scaffolds_1_18) %>%
   select(Geneid, ChrType)
+
+nrow(annot_chr)   # should be ~35,654
 
 # N genes in whole assembly vs 18 superscf
 raw_cli_TP %>% summarise(n_genes = n()) ## 36,355
 raw_cli_TP %>% filter(Chr %in% scaffolds_1_18) %>% summarise(n_genes = n()) ## 35,654
 
 # Join annotations with DGE table
-z_head <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/results_df/DEG_MvF_head_cli_sexual.tsv")
-z_legs <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/results_df/DEG_MvF_legs_cli_sexual.tsv")
-z_gonads <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/results_df/DEG_MvF_gonads_cli_sexual.tsv")
+z_head <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/clitarchus_SBG/DEG_MvF_head_cli_sexual.tsv")
+z_legs <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/clitarchus_SBG/DEG_MvF_legs_cli_sexual.tsv")
+z_gonads <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/clitarchus_SBG/DEG_MvF_gonads_cli_sexual.tsv")
 
 z_head2 <- z_head %>% inner_join(annot_chr, by = c("gene_id" = "Geneid"))
 z_legs2 <- z_legs %>% inner_join(annot_chr, by = c("gene_id" = "Geneid"))
@@ -462,7 +409,7 @@ ggplot(plot_all, aes(x = prop, y = ChrType, fill = sex_bias)) +
     panel.spacing      = unit(0.8, "lines")
   )
 
-##ggsave("./results_plots/sex_bias_cli_sexual.pdf", width = 9, height = 6)
+ggsave("./clitarchus_SBG/sex_bias_cli_sexual.pdf", width = 9, height = 6)
 
 
 # Sex-biased genes on autosomes -------------------------------------------
@@ -515,7 +462,7 @@ ggplot(gonads_sbg_auto %>% filter(!is.na(sex_bias)),
     ),
     labels = c("Female-biased", "Male-biased", "Unbiased")
   ) +
-  scale_x_discrete(labels = function(x) gsub("scaffold_", "scf ", x),
+  scale_x_discrete(labels = function(x) gsub("scaffold_", "chr", x),
                    na.translate = FALSE) +
   scale_y_continuous(expand = c(0, 0),
                      limits = c(0, 101),
@@ -538,7 +485,7 @@ ggplot(gonads_sbg_auto %>% filter(!is.na(sex_bias)),
     panel.grid.major.y = element_blank()
   )
 
-ggsave("./intermediate_plots/auto_sex_bias_cli_sexual_gonads.pdf", width = 9, height = 6)
+ggsave("./clitarchus_SBG/auto_sex_bias_cli_sexual_gonads.pdf", width = 9, height = 6)
 
 
 # Plot - head autosomes
@@ -560,7 +507,7 @@ ggplot(head_sbg_auto %>% filter(!is.na(sex_bias)),
     ),
     labels = c("Female-biased", "Male-biased", "Unbiased")
   ) +
-  scale_x_discrete(labels = function(x) gsub("scaffold_", "scf ", x),
+  scale_x_discrete(labels = function(x) gsub("scaffold_", "chr", x),
                    na.translate = FALSE) +
   scale_y_continuous(expand = c(0, 0),
                      limits = c(0, 101),
@@ -583,7 +530,7 @@ ggplot(head_sbg_auto %>% filter(!is.na(sex_bias)),
     panel.grid.major.y = element_blank()
   )
 
-ggsave("./intermediate_plots/auto_sex_bias_cli_sexual_head.pdf", width = 12, height = 6)
+ggsave("./clitarchus_SBG/auto_sex_bias_cli_sexual_head.pdf", width = 12, height = 6)
 
 
 # Plot - legs autosomes
@@ -605,7 +552,7 @@ ggplot(legs_sbg_auto %>% filter(!is.na(sex_bias)),
     ),
     labels = c("Female-biased", "Male-biased", "Unbiased")
   ) +
-  scale_x_discrete(labels = function(x) gsub("scaffold_", "scf ", x),
+  scale_x_discrete(labels = function(x) gsub("scaffold_", "chr", x),
                    na.translate = FALSE) +
   scale_y_continuous(expand = c(0, 0),
                      limits = c(0, 101),
@@ -628,7 +575,273 @@ ggplot(legs_sbg_auto %>% filter(!is.na(sex_bias)),
     panel.grid.major.y = element_blank()
   )
 
-ggsave("./intermediate_plots/auto_sex_bias_cli_sexual_legs.pdf", width = 12, height = 6)
+ggsave("./clitarchus_SBG/auto_sex_bias_cli_sexual_legs.pdf", width = 12, height = 6)
+
+
+# X enrichment of sex-biased genes (Fisher's exact test) ------------------------
+# Each test compares male-biased (or female-biased) genes with unbiased genes.
+# Odds ratio > 1 = over-represented on X; < 1 = under-represented on X.
+
+## Gonads ----
+
+### Male-biased vs unbiased
+gonads_MBG     <- z_gonads2 %>% filter(sex_bias %in% c("male-biased", "unbiased"))
+tab_gonads_MBG <- table(factor(gonads_MBG$sex_bias, levels = c("male-biased", "unbiased")),
+                        factor(gonads_MBG$ChrType,  levels = c("X", "Autosome")))
+tab_gonads_MBG
+ft_gonads_MBG  <- fisher.test(tab_gonads_MBG)
+ft_gonads_MBG
+
+### Female-biased vs unbiased
+gonads_FBG     <- z_gonads2 %>% filter(sex_bias %in% c("female-biased", "unbiased"))
+tab_gonads_FBG <- table(factor(gonads_FBG$sex_bias, levels = c("female-biased", "unbiased")),
+                        factor(gonads_FBG$ChrType,  levels = c("X", "Autosome")))
+tab_gonads_FBG
+ft_gonads_FBG  <- fisher.test(tab_gonads_FBG)
+ft_gonads_FBG
+
+
+## Head ----
+
+### Male-biased vs unbiased
+head_MBG     <- z_head2 %>% filter(sex_bias %in% c("male-biased", "unbiased"))
+tab_head_MBG <- table(factor(head_MBG$sex_bias, levels = c("male-biased", "unbiased")),
+                      factor(head_MBG$ChrType,  levels = c("X", "Autosome")))
+tab_head_MBG
+ft_head_MBG  <- fisher.test(tab_head_MBG)
+ft_head_MBG
+
+### Female-biased vs unbiased
+head_FBG     <- z_head2 %>% filter(sex_bias %in% c("female-biased", "unbiased"))
+tab_head_FBG <- table(factor(head_FBG$sex_bias, levels = c("female-biased", "unbiased")),
+                      factor(head_FBG$ChrType,  levels = c("X", "Autosome")))
+tab_head_FBG
+ft_head_FBG  <- fisher.test(tab_head_FBG)
+ft_head_FBG
+
+
+## Legs ----
+
+### Male-biased vs unbiased
+legs_MBG     <- z_legs2 %>% filter(sex_bias %in% c("male-biased", "unbiased"))
+tab_legs_MBG <- table(factor(legs_MBG$sex_bias, levels = c("male-biased", "unbiased")),
+                      factor(legs_MBG$ChrType,  levels = c("X", "Autosome")))
+tab_legs_MBG
+ft_legs_MBG  <- fisher.test(tab_legs_MBG)
+ft_legs_MBG
+
+### Female-biased vs unbiased
+legs_FBG     <- z_legs2 %>% filter(sex_bias %in% c("female-biased", "unbiased"))
+tab_legs_FBG <- table(factor(legs_FBG$sex_bias, levels = c("female-biased", "unbiased")),
+                      factor(legs_FBG$ChrType,  levels = c("X", "Autosome")))
+tab_legs_FBG
+ft_legs_FBG  <- fisher.test(tab_legs_FBG)
+ft_legs_FBG
+
+
+## Summary table for reporting ----
+
+### Collect the six tests
+tabs <- list(Gonads_MBG = tab_gonads_MBG, Gonads_FBG = tab_gonads_FBG,
+             Head_MBG   = tab_head_MBG,   Head_FBG   = tab_head_FBG,
+             Legs_MBG   = tab_legs_MBG,   Legs_FBG   = tab_legs_FBG)
+
+fts  <- list(Gonads_MBG = ft_gonads_MBG,  Gonads_FBG = ft_gonads_FBG,
+             Head_MBG   = ft_head_MBG,    Head_FBG   = ft_head_FBG,
+             Legs_MBG   = ft_legs_MBG,    Legs_FBG   = ft_legs_FBG)
+
+### One row per test
+x_enrich <- tibble(
+  Tissue        = c("Gonads", "Gonads", "Head", "Head", "Legs", "Legs"),
+  Sex_bias      = rep(c("Male-biased", "Female-biased"), 3),
+  N_X           = sapply(tabs, function(t) t[1, "X"]),
+  N_Autosome    = sapply(tabs, function(t) t[1, "Autosome"]),
+  Pct_on_X      = sapply(tabs, function(t) round(100 * t[1, "X"] / sum(t[1, ]), 1)),
+  Unbiased_pct_on_X = sapply(tabs, function(t) round(100 * t[2, "X"] / sum(t[2, ]), 1)),
+  Odds_ratio    = sapply(fts, function(f) round(unname(f$estimate), 2)),
+  CI_lower      = sapply(fts, function(f) round(f$conf.int[1], 2)),
+  CI_upper      = sapply(fts, function(f) round(f$conf.int[2], 2)),
+  P             = sapply(fts, function(f) f$p.value)
+) %>%
+  mutate(
+    P_FDR     = p.adjust(P, method = "BH"),
+    Direction = case_when(P_FDR >= 0.05   ~ "No difference",
+                          Odds_ratio > 1  ~ "Over-represented on X",
+                          Odds_ratio < 1  ~ "Under-represented on X"),
+    P         = signif(P, 3),
+    P_FDR     = signif(P_FDR, 3)
+  )
+
+x_enrich
+
+### Save for Excel
+write_csv(x_enrich, "./results_df/X_enrichment_sexbiased_cli.csv")
+
+
+# Enrichment of sex-biased genes on individual autosomes (Fisher's exact test) ----
+# Each autosome is compared with all other autosomes combined (X excluded)
+# OR > 1 = sex-biased genes over-represented on that autosome relative to unbiased genes
+# OR < 1 = sex-biased genes under-represented on that autosome
+
+## Add autosome name to each expressed gene ----
+autosomes <- setdiff(scaffolds_1_18, x_scaffold_cli)   # 17 autosomes
+
+annot_auto <- raw_cli_TP %>%
+  filter(Chr %in% autosomes) %>%
+  select(Geneid, Chr)
+
+auto_genes <- bind_rows(
+  z_gonads2 %>% mutate(Tissue = "Gonads"),
+  z_head2   %>% mutate(Tissue = "Head"),
+  z_legs2   %>% mutate(Tissue = "Legs")) %>%
+  inner_join(annot_auto, by = c("gene_id" = "Geneid"))
+
+# Check: expressed genes per autosome per tissue
+auto_genes %>% 
+  dplyr::count(Tissue, Chr) %>% 
+  pivot_wider(names_from = Tissue, values_from = n)
+
+## Fisher's test per tissue x sex-bias class x autosome ----
+auto_res <- list()
+
+for (tis in c("Gonads", "Head", "Legs")) {
+  
+  # All expressed autosomal genes in this tissue (for percentages)
+  expr_tis <- auto_genes %>% filter(Tissue == tis)
+  
+  for (sb in c("male-biased", "female-biased")) {
+    
+    # Keep one sex-bias class plus unbiased genes
+    df <- expr_tis %>% filter(sex_bias %in% c(sb, "unbiased"))
+    
+    for (chr in autosomes) {
+      
+      # 2x2 table: gene class (sex-biased / unbiased) x location (this autosome / other autosomes)
+      tab <- table(factor(df$sex_bias, levels = c(sb, "unbiased")),
+                   factor(ifelse(df$Chr == chr, "This", "Other"), levels = c("This", "Other")))
+      ft <- fisher.test(tab)
+      
+      auto_res[[paste(tis, sb, chr)]] <- tibble(
+        Tissue          = tis,
+        Sex_bias        = sb,
+        Chr             = chr,
+        Expressed_chr   = sum(expr_tis$Chr == chr),
+        N_SB_chr        = tab[1, "This"],     # sex-biased genes on this autosome
+        N_SB_other      = tab[1, "Other"],    # sex-biased genes on other autosomes
+        Pct_SB_chr      = round(tab[1, "This"]  / sum(expr_tis$Chr == chr) * 100, 1),
+        Pct_SB_other    = round(tab[1, "Other"] / sum(expr_tis$Chr != chr) * 100, 1),
+        Odds_ratio      = round(unname(ft$estimate), 2),
+        CI_lower        = round(ft$conf.int[1], 2),
+        CI_upper        = round(ft$conf.int[2], 2),
+        P               = ft$p.value)
+    }
+  }
+}
+
+## Combine, correct for multiple testing and save ----
+auto_enrich <- bind_rows(auto_res) %>%
+  group_by(Tissue, Sex_bias) %>%
+  mutate(P_FDR = signif(p.adjust(P, method = "BH"), 3)) %>%   # BH across the 17 autosomes
+  ungroup() %>%
+  mutate(Direction = case_when(P_FDR < 0.05 & Odds_ratio > 1 ~ "Enriched",
+                               P_FDR < 0.05 & Odds_ratio < 1 ~ "Depleted",
+                               TRUE ~ "NS"),
+         Chr = factor(Chr, levels = autosomes)) %>%
+  arrange(Tissue, Sex_bias, Chr)
+
+## Reporting table for appendix ----
+# Unbiased genes per tissue x autosome
+ub_auto <- auto_genes %>%
+  group_by(Tissue, Chr) %>%
+  summarise(N_UB = sum(sex_bias == "unbiased", na.rm = TRUE), .groups = "drop")
+
+auto_report <- auto_enrich %>%
+  left_join(ub_auto, by = c("Tissue", "Chr")) %>%
+  mutate(
+    `Sex bias`         = str_to_sentence(Sex_bias),
+    Chromosome         = as.character(Chr),     # or str_replace(Chr, "scaffold_", "Chr")
+    `N expressed`      = Expressed_chr,
+    `N sex-biased (%)` = sprintf("%d (%.1f)", N_SB_chr, Pct_SB_chr),
+    `N unbiased (%)`   = sprintf("%d (%.1f)", N_UB, N_UB / Expressed_chr * 100),
+    `OR (95% CI)`      = sprintf("%.2f (%.2f–%.2f)", Odds_ratio, CI_lower, CI_upper),
+    Padj               = ifelse(P_FDR < 0.001,
+                                formatC(P_FDR, format = "e", digits = 2),
+                                formatC(P_FDR, format = "f", digits = 3))) %>%
+  select(Tissue, `Sex bias`, Chromosome, `N expressed`,
+         `N sex-biased (%)`, `N unbiased (%)`, `OR (95% CI)`, Padj)
+
+auto_report %>% print(n = Inf)
+
+write_excel_csv(auto_report, "./results_df/Autosome_enrichment_sexbiased_cli.csv")
+
+## Plot: odds ratio per autosome ----
+ggplot(auto_enrich, aes(x = Chr, y = log2(Odds_ratio), colour = Direction)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(size = 2.5) +
+  facet_grid(Sex_bias ~ Tissue) +
+  scale_colour_manual(values = c(Enriched = "firebrick", Depleted = "steelblue", NS = "grey60")) +
+  labs(x = NULL, y = expression(log[2]~"odds ratio")) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1))
+
+
+
+# Volcano plots for FBG, MBG, UBG --------------------------------------------
+
+sex_bias_cols <- c("unbiased"="grey85", "male-biased"="#2166AC", "female-biased"="#B2182B")
+
+# Gonads 
+p_volcano_gonads <- ggplot(data = z_gonads, aes(x = log2FoldChange, y = -log10(padj), color = sex_bias)) +
+  geom_point(alpha = 0.6, size = 0.8) +
+  geom_hline(yintercept = -log10(0.05), linetype="dashed", colour = "grey40", linewidth = 0.4) +
+  geom_vline(xintercept = c(-2, 2), linetype="dashed", colour = "grey40", linewidth = 0.4) +
+  scale_color_manual(values = sex_bias_cols, name = "Sex bias") +
+  facet_wrap(~ChrType) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "right",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        plot.title = element_text(hjust = 0.5, size = 12)) +
+  labs(title = "C. hookeri Gonads",
+       x = "Log2 fold change", y = "-Log10(Padj)")
+
+ggsave("./sex_bias_cli/DESeq2_volcano_gonads.pdf", plot = p_volcano_gonads, width = 10, height = 5, dpi = 300)
+
+# Legs 
+p_volcano_legs <- ggplot(data = z_legs2, aes(x = log2FoldChange, y = -log10(padj), color = sex_bias)) +
+  geom_point(alpha = 0.6, size = 0.8) +
+  geom_hline(yintercept = -log10(0.05), linetype="dashed", colour = "grey40", linewidth = 0.4) +
+  geom_vline(xintercept = c(-2, 2), linetype="dashed", colour = "grey40", linewidth = 0.4) +
+  scale_color_manual(values = sex_bias_cols, name = "Sex bias") +
+  facet_wrap(~ChrType) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "right",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        plot.title = element_text(hjust = 0.5, size = 12)) +
+  labs(title = "C. hookeri Legs",
+       x = "Log2 fold change", y = "-Log10(Padj)")
+
+ggsave("./sex_bias_cli/DESeq2_volcano_legs.pdf", plot = p_volcano_legs, width = 10, height = 5, dpi = 300)
+
+# Head 
+p_volcano_head <- ggplot(data = z_head2, aes(x = log2FoldChange, y = -log10(padj), color = sex_bias)) +
+  geom_point(alpha = 0.6, size = 0.8) +
+  geom_hline(yintercept = -log10(0.05), linetype="dashed", colour = "grey40", linewidth = 0.4) +
+  geom_vline(xintercept = c(-2, 2), linetype="dashed", colour = "grey40", linewidth = 0.4) +
+  scale_color_manual(values = sex_bias_cols, name = "Sex bias") +
+  facet_wrap(~ChrType) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "right",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        plot.title = element_text(hjust = 0.5, size = 12)) +
+  labs(title = "C. hookeri Head",
+       x = "Log2 fold change", y = "-Log10(Padj)")
+
+ggsave("./sex_bias_cli/DESeq2_volcano_head.pdf", plot = p_volcano_head, width = 10, height = 5, dpi = 300)
+
+
 
 
 

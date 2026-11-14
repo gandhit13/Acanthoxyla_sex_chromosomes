@@ -11,7 +11,7 @@ go_obo          <- "/nesi/nobackup/ga02470/annotation/go.obo"
 orthofinder_dir <- "/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups"
 
 outdir_A <- "/nesi/nobackup/ga02470/sex_chromosome/neoX/GO_enrichment_allhaps_orthologs"
-outdir_B <- "/nesi/nobackup/ga02470/mcscan/GO_enrichment_axpA_only"
+outdir_B <- "/nesi/nobackup/ga02470/sex_chromosome/neoX/GO_enrichment_axpA_only"
 dir.create(outdir_A, showWarnings = FALSE, recursive = TRUE)
 dir.create(outdir_B, showWarnings = FALSE, recursive = TRUE)
 
@@ -430,7 +430,7 @@ kegg_XR_B <- run_kegg_ora("XR",
                           kegg_term2gene = kegg_term2gene_B, outdir = outdir_B)
 
 
-# 6. Visualise XL/XR regions on chr02 ----------------------------------------
+# 6. Visualise XL/XR regions on chr02 of AXG A1 ----------------------------------------
 
 library(ggrepel)
 
@@ -600,8 +600,7 @@ p_XR <- go_panel(filter(go_dot, arm == "XR arm"), "XR arm")
 
 ## Combine side by side, one shared legend ----
 p_go <- (p_XL | p_XR) +
-  plot_layout(guides = "collect") +
-  plot_annotation(tag_levels = "A") &
+  plot_layout(guides = "collect") &
   theme(legend.position = "right")
 
 p_go
@@ -610,5 +609,24 @@ ggsave(file.path(outdir_A, "GO_dotplot_XL_XR_landscape.pdf"), p_go,
        width = 14, height = 2 + 0.32 * max(table(go_dot$arm)), useDingbats = FALSE)
 
 
+# 8. GO results with gene names ------------------------------------------------
 
+## Replace OG IDs with gene names (fallback to OG ID) ----
+og_to_name <- og_annotation_A %>%
+  mutate(name = coalesce(Preferred_name, Orthogroup)) %>%
+  { setNames(.$name, .$Orthogroup) }
+
+add_gene_names <- function(enrich, og_to_name) {
+  enrich@result %>%
+    as_tibble() %>%
+    mutate(gene_names = map_chr(strsplit(geneID, "/"),
+                                ~ paste(og_to_name[.x], collapse = "/"))) %>%
+    relocate(gene_names, .after = geneID)
+}
+
+## Write tables ----
+if (!is.null(go_XL_A)) write_tsv(add_gene_names(go_XL_A, og_to_name),
+                                 file.path(outdir_A, "XL_GO_genenames.tsv"))
+if (!is.null(go_XR_A)) write_tsv(add_gene_names(go_XR_A, og_to_name),
+                                 file.path(outdir_A, "XR_GO_genenames.tsv"))
 
