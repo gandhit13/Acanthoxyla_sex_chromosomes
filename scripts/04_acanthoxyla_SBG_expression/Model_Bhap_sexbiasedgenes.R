@@ -416,7 +416,7 @@ dat_final %>%
   dplyr::count(tissue, ChrType_cli, sex_bias) %>%
   pivot_wider(names_from = ChrType_cli, values_from = n)
 
-write_csv(og_trace, file.path(BASE, "OG_trace_filter_steps.csv"))
+#write_csv(og_trace, file.path(BASE, "OG_trace_filter_steps.csv"))
 
 
 
@@ -1497,15 +1497,46 @@ n_df <- dat %>%
          sex_bias   = as.character(sex_bias),
          ChrType    = as.character(ChrType))
 
+
+## Forest data from contrasts (both tissues) ----
+forest_m4n_lg <- as.data.frame(summary(con_m4n_lg_pop_chr, infer = TRUE)) %>%
+  filter(!is.na(estimate)) %>%
+  mutate(sex_bias = ifelse(str_detect(contrast, "female"), "female-biased", "male-biased"),
+         stars    = case_when(p.value < 0.001 ~ "***",
+                              p.value < 0.01  ~ "**",
+                              p.value < 0.05  ~ "*",
+                              TRUE            ~ ""))
+
+forest_m4n_ov <- as.data.frame(summary(con_m4n_ov_pop_chr, infer = TRUE)) %>%
+  filter(!is.na(estimate)) %>%
+  mutate(sex_bias = ifelse(str_detect(contrast, "female"), "female-biased", "male-biased"),
+         stars    = case_when(p.value < 0.001 ~ "***",
+                              p.value < 0.01  ~ "**",
+                              p.value < 0.05  ~ "*",
+                              TRUE            ~ ""))
+
+# Number of orthologs per tissue x population x sex-bias x ChrType (model input)
+n_df <- dat %>%
+  dplyr::count(tissue, population, sex_bias, ChrType, name = "n") %>%
+  filter(sex_bias != "unbiased") %>%
+  mutate(tissue     = str_to_sentence(as.character(tissue)),
+         population = dplyr::recode(as.character(population),
+                                    AXI_PG = "AXI-PG", AXI_WB = "AXI-WB", AXP_WB = "AXP", AXG = "AXG"),
+         sex_bias   = as.character(sex_bias),
+         ChrType    = as.character(ChrType))
+
 forest_both <- bind_rows(
   forest_plot_lg %>% mutate(tissue = "Legs"),
   forest_plot_ov %>% mutate(tissue = "Ovaries")) %>%
   mutate(across(c(tissue, population, sex_bias, ChrType), as.character)) %>%
   left_join(n_df, by = c("tissue", "population", "sex_bias", "ChrType")) %>%
-  mutate(tissue     = factor(tissue, levels = c("Legs", "Ovaries")),
-         population = factor(population, levels = c("AXI-PG", "AXI-WB", "AXP", "AXG")),
-         sex_bias   = factor(sex_bias, levels = c("male-biased", "female-biased")),
-         ChrType    = factor(ChrType, levels = c("Autosomes", "X")))
+  mutate(# push labels further out in the autosome ovary panel only
+    star_vjust = ifelse(tissue == "Ovaries" & ChrType == "Autosomes", -1.2, -0.2),
+    n_vjust    = ifelse(tissue == "Ovaries" & ChrType == "Autosomes",  2.6,  1.5),
+    tissue     = factor(tissue, levels = c("Legs", "Ovaries")),
+    population = factor(population, levels = c("AXI-PG", "AXI-WB", "AXP", "AXG")),
+    sex_bias   = factor(sex_bias, levels = c("male-biased", "female-biased")),
+    ChrType    = factor(ChrType, levels = c("Autosomes", "X")))
 
 forest_both %>% select(tissue, ChrType, population, sex_bias, n)   # check n joined (no NAs)
 
@@ -1519,14 +1550,14 @@ for (chr in c("Autosomes", "X")) {
     geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
     geom_pointrange(aes(ymin = asymp.LCL, ymax = asymp.UCL),
                     position = dodge, size = 0.4, linewidth = 0.7) +
-    geom_text(aes(y = Inf, label = stars),                            # stars along the top
-              position = dodge, vjust = 1.2, size = 4.5, show.legend = FALSE) +
-    geom_text(aes(y = -Inf, label = paste0("n=", n)),                 # n along the bottom
-              position = dodge, vjust = -0.6, size = 2.8, show.legend = FALSE) +
+    geom_text(aes(y = asymp.UCL, label = stars, vjust = star_vjust),     # stars above CI
+              position = dodge, size = 4.5, show.legend = FALSE) +
+    geom_text(aes(y = asymp.LCL, label = paste0("n=", n), vjust = n_vjust),  # n below CI
+              position = dodge, size = 2.8, show.legend = FALSE) +
     scale_colour_manual(values = sb_cols[c("male-biased", "female-biased")],
                         labels = c("male-biased" = "Male-biased", "female-biased" = "Female-biased"),
                         drop = FALSE) +
-    scale_y_continuous(expand = expansion(mult = c(0.15, 0.15))) +    # room for both label rows
+    scale_y_continuous(expand = expansion(mult = c(0.15, 0.15))) +       # room for labels
     facet_grid(~ tissue, scales = "free_x", space = "free_x") +
     labs(title = chr, x = NULL, y = expression("Log"[2]*"FC relative to unbiased"), colour = NULL) +
     theme_bw(base_size = 12) +
@@ -1551,6 +1582,22 @@ ggsave(file.path(CB_DIR, "forest_m4n_autosomes_X.pdf"), fig_forest_page,
 
 
 
+# Emmeans results table ---------------------------------------------------
+
+emm_table <- forest_both %>%
+  mutate(cell = sprintf("%.2f (%.2f, %.2f)%s", estimate, asymp.LCL, asymp.UCL, stars),
+         col  = paste(tissue, ChrType, sep = ", ")) %>%
+  select(population, sex_bias, col, cell) %>%
+  pivot_wider(names_from = col, values_from = cell) %>%
+  mutate(`Sex bias` = ifelse(sex_bias == "male-biased", "Male-biased", "Female-biased")) %>%
+  arrange(population, desc(`Sex bias`)) %>%
+  select(Population = population, `Sex bias`,
+         `Legs, Autosomes`, `Legs, X`, `Ovaries, Autosomes`, `Ovaries, X`) %>%
+  mutate(across(everything(), ~ replace_na(as.character(.x), "–")))   # ovary X male-biased = –
+
+emm_table
+
+write_excel_csv(emm_table, file.path(CB_DIR, "emm_contrasts_main_table.csv"))
 
 
 

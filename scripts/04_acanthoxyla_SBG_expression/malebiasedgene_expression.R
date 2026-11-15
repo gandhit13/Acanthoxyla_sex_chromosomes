@@ -29,6 +29,7 @@ dir.create(TM_DIR, showWarnings = FALSE, recursive = TRUE)
 ## Settings ----
 emm_options(lmer.df = "asymptotic")  # fast emmeans df
 TPM_MIN <- 1    # OG kept if mean TPM >= TPM_MIN
+# NOTE: TPM_MIN is not applied anywhere (zeros are kept on purpose)
 PSEUDO  <- 1  # pseudocount for log2
 N_UBG   <- 2000 # UBG OGs subsampled per tissue for the test models
 
@@ -154,7 +155,7 @@ og_complete <- counts_og %>%
   filter(n == 5) %>%
   pull(OG)
 
-length(og_complete) #10752
+length(og_complete) #11453
 head(og_complete)
 
 
@@ -197,7 +198,7 @@ og_chr <- counts_og %>%
 og_chr %>% dplyr::count(ChrType_cli, concordant)
 og_keep <- og_chr %>% filter(concordant) %>% pull(OG)
 head(og_keep)
-length(og_keep)
+length(og_keep) #11,444
 
 
 # 5. TPM -----------------------------------------------------------------------
@@ -253,6 +254,12 @@ dat_mean <- tpm_mean %>%
 
 dat_mean %>% distinct(tissue, OG, sex_bias, ChrType) %>% dplyr::count(tissue, sex_bias, ChrType)
 
+# FIXED: sample-level table (tpm, log2tpm, detected per replicate) used by the figure sections below
+dat <- tpm_og %>%
+  inner_join(og_sc %>% transmute(OG = Orthogroup, cli_gene = cli), by = "OG") %>%
+  inner_join(og_chr %>% dplyr::select(OG, ChrType), by = "OG") %>%
+  inner_join(deg, by = c("tissue", "cli_gene"))
+
 
 ## Explore data ----------------------------------------------------------------
 
@@ -291,7 +298,7 @@ mbg_ubg_x <- dat_mean %>%
          comparison = factor(comparison, levels = c("male_sexual", "female_sexual", "female_asexual")),
          OG         = factor(OG))
 
-mbg_ubg_x %>% distinct(OG, sex_bias) %>% dplyr::count(sex_bias)   # 17 MBG, ~141 UBG
+mbg_ubg_x %>% distinct(OG, sex_bias) %>% dplyr::count(sex_bias)   # 17 MBG, ~155 UBG
 str(mbg_ubg_x)
 
 # Look at the data
@@ -329,32 +336,43 @@ mbg_ubg_x_pop <- mbg_ubg_x %>%
 
 # Model without AXI_WB
 mod_zig2 <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias * group,
-                   family = gaussian, data = mbg_ubg_x_pop)
+                    family = gaussian, data = mbg_ubg_x_pop)
 summary(mod_zig2) # Model convergence problem for some reason
+res_zig2 <- simulateResiduals(mod_zig2, n = 1000)
+plot(res_zig2)
+plotResiduals(res_zig2, form = mbg_ubg_x_pop$group) #looks ok
+plotResiduals(res_zig2, form = mbg_ubg_x_pop$sex_bias) #looks ok
+car::Anova(mod_zig2) 
+
 
 mod_zig2b <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias + group,
-                    family = gaussian, data = mbg_ubg_x_pop)
+                     family = gaussian, data = mbg_ubg_x_pop)
 summary(mod_zig2b)
-#also doesn't look stable (good)
+#also doesn't look stable
+res_zig2b <- simulateResiduals(mod_zig2b, n = 1000)
+plot(res_zig2b)
+plotResiduals(res_zig2b, form = mbg_ubg_x_pop$group) #looks ok
+plotResiduals(res_zig2b, form = mbg_ubg_x_pop$sex_bias) #looks ok
+car::Anova(mod_zig2b) 
+
 
 # Model without AXI_WB; using a constant zero probability for sex-bias
 mod_zig3_sb <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ sex_bias,
-                    family = gaussian, data = mbg_ubg_x_pop)
+                       family = gaussian, data = mbg_ubg_x_pop)
 summary(mod_zig3_sb)
 res_zig3 <- simulateResiduals(mod_zig3_sb, n = 1000)
 plot(res_zig3)
 plotResiduals(res_zig3, form = mbg_ubg_x_pop$group) #bad
 plotResiduals(res_zig3, form = mbg_ubg_x_pop$sex_bias) #looks ok
-car::Anova(mod_zig3)
+car::Anova(mod_zig3_sb)   # FIXED: was mod_zig3 (object does not exist)
+
 
 #or would it be btter to use group in the ziformula, instead of sex_bias?
 #(which is the more important one to choose)
 mod_zig3_g <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ group,
-                       family = gaussian, data = mbg_ubg_x_pop)
+                      family = gaussian, data = mbg_ubg_x_pop)
 summary(mod_zig3_g)
-
 AIC(mod_zig3_sb, mod_zig3_g)
-
 res_zig3_g <- simulateResiduals(mod_zig3_g, n = 1000)
 plot(res_zig3_g)
 plotResiduals(res_zig3_g, form = mbg_ubg_x_pop$group) #not too bad
@@ -363,7 +381,8 @@ car::Anova(mod_zig3_g)
 
 #try a model with different variances for group
 mod_zig3_g2 <- glmmTMB(log2tpm ~ sex_bias * group + (1 | OG), ziformula = ~ group,
-                      family = gaussian, data = mbg_ubg_x_pop, dispformula = ~group)
+                       family = gaussian, data = mbg_ubg_x_pop, dispformula = ~group)
+summary(mod_zig3_g2)
 #doesn't converge
 
 
@@ -390,7 +409,9 @@ em.group   <- emmeans(mod_zig3_g3, specs = pairwise ~ group | sex_bias, infer = 
 em.group$emmeans
 em.group$contrasts
 
+
 # 14. Plots: mod_zig3_g3 ----------------------------------------------------
+# Default emmeans uses only the conditional model, not zif model
 
 ## 14.1 Tidy emmeans + contrasts ----------------------------------------------
 
@@ -426,7 +447,7 @@ fig_emm <- ggplot() +
   geom_text(data = sig_pos, aes(x = 1.5, y = y_pos, label = sig),
             size = 4.5, fontface = "bold") +
   facet_wrap(~ group, nrow = 1) +
-  labs(x = NULL, y = expression(log[2]("TPM + 1") ~ "(expressed genes)")) +
+  labs(x = NULL, y = expression(log[2]("TPM + 1"))) +
   theme_bw(base_size = 12) +
   theme(legend.position = "none")
 fig_emm
@@ -453,12 +474,12 @@ fig_diff <- ggplot(diff_df, aes(x = estimate, y = reorder(contrast, estimate),
   theme_bw(base_size = 11)
 fig_diff
 
+
 ## 14.5 Save -------------------------------------------------------------------
 
 ggsave("emm_MBG_vs_UBG_X_mod_zig3_g3.pdf",      fig_emm,  width = 9, height = 4)
 ggsave("forest_MBG_minus_UBG_mod_zig3_g3.pdf",  fig_con,  width = 6, height = 3)
 ggsave("forest_gap_between_groups_mod_zig3_g3.pdf", fig_diff, width = 7, height = 4.5)
-
 
 
 # 14. emmeans + plots: mod_zig3_g3 ------------------------------------------
@@ -496,11 +517,7 @@ emm_df  <- std_ci(as.data.frame(em.sexbias$emmeans))
 con_df  <- add_sig(std_ci(as.data.frame(em.sexbias$contrasts)))
 diff_df <- add_sig(std_ci(as.data.frame(con_diff_between)))
 
-y_lab <- if (COMP == "response") {
-  expression(log[2]("TPM + 1") ~ "(all genes, incl. zeros)")
-} else {
-  expression(log[2]("TPM + 1") ~ "(expressed genes)")
-}
+y_lab <- expression(log[2]("TPM + 1"))
 raw_pts <- if (COMP == "response") mbg_ubg_x_pop else dplyr::filter(mbg_ubg_x_pop, log2tpm > 0)
 
 ## 14.3 Estimated means: MBG vs UBG per group -----------------------------------
@@ -523,16 +540,17 @@ fig_emm <- ggplot() +
   theme(legend.position = "none")
 fig_emm
 
+
 ## 14.4 Forest: MBG - UBG per group -------------------------------------------
 
 fig_con <- ggplot(con_df, aes(x = estimate, y = group)) +
   geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
   geom_pointrange(aes(xmin = LCL, xmax = UCL), colour = "firebrick", size = 0.6) +
   geom_text(aes(x = UCL, label = sig), hjust = -0.4, size = 4) +
-  labs(x = expression(Delta * log[2]("TPM + 1") ~ "(MBG - UBG)"), y = NULL,
-       subtitle = paste("component =", COMP)) +
+  labs(x = expression(Delta * log[2]("TPM + 1") ~ "(MBG - UBG)"), y = NULL) +
   theme_bw(base_size = 12)
 fig_con
+
 
 ## 14.5 Forest: does the MBG - UBG gap differ between groups? (Tukey) ---------
 
@@ -542,12 +560,61 @@ fig_diff <- ggplot(diff_df, aes(x = estimate, y = reorder(contrast, estimate),
   geom_pointrange(aes(xmin = LCL, xmax = UCL), size = 0.5) +
   geom_text(aes(x = UCL, label = sig), hjust = -0.4, colour = "black", size = 3.5) +
   scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
-  labs(x = "Difference in (MBG - UBG) between groups", y = NULL,
-       subtitle = paste("component =", COMP)) +
+  labs(x = "log2FC(MBG) - log2FC(UBG)", y = NULL) +
   theme_bw(base_size = 11)
 fig_diff
 
-## 14.6 Save -------------------------------------------------------------------
+
+
+## 14.6 Contrasts table ---------------------------------------------------------
+
+fix_grp <- function(x) str_replace_all(as.character(x), setNames(grp_labels, names(grp_labels)))
+
+contrast_table_zi <- bind_rows(
+  # MBG - UBG within each group
+  con_df %>%
+    transmute(Comparison          = "MBG vs UBG within group",
+              `Pairwise contrast` = as.character(contrast),
+              Group               = fix_grp(group),
+              estimate, SE, LCL, UCL, z.ratio, p.value),
+  
+  # MBG - UBG gap compared between groups (Tukey)
+  diff_df %>%
+    transmute(Comparison          = "MBG - UBG gap between groups (Tukey)",
+              `Pairwise contrast` = str_squish(str_remove_all(as.character(contrast), "MBG - UBG|\\(|\\)")) %>%
+                fix_grp() %>% str_replace(" - ", " vs "),
+              Group               = "-",
+              estimate, SE, LCL, UCL, z.ratio, p.value),
+  
+  # Groups compared within each sex-bias class (Tukey)
+  std_ci(as.data.frame(em.group$contrasts)) %>%
+    transmute(Comparison          = "Groups within sex-bias class (Tukey)",
+              `Pairwise contrast` = fix_grp(contrast) %>% str_replace(" - ", " vs "),
+              Group               = as.character(sex_bias),
+              estimate, SE, LCL, UCL, z.ratio, p.value)
+) %>%
+  as_tibble() %>%
+  filter(!is.na(estimate)) %>%
+  transmute(Comparison, `Pairwise contrast`, Group,
+            `Estimate (Δlog2TPM)` = round(estimate, 3),
+            SE                    = round(SE, 3),
+            `95% CI lower`        = round(LCL, 3),
+            `95% CI upper`        = round(UCL, 3),
+            `Z ratio`             = round(z.ratio, 2),
+            `P (adj.)`            = ifelse(p.value < 0.001,
+                                           formatC(p.value, format = "e", digits = 2),
+                                           sprintf("%.3f", p.value)),
+            Significant           = case_when(p.value < 0.001 ~ "***",
+                                              p.value < 0.01  ~ "**",
+                                              p.value < 0.05  ~ "*",
+                                              TRUE            ~ "ns"))
+
+contrast_table_zi %>% print(n = Inf)
+
+write_excel_csv(contrast_table_zi, file.path(TM_DIR, "contrasts_all_MBG_UBG_X_gonads.csv"))
+
+
+## 14.7 Save -------------------------------------------------------------------
 
 ggsave(paste0("emm_MBG_vs_UBG_", COMP, ".pdf"),          fig_emm,  width = 9, height = 4)
 ggsave(paste0("forest_MBG_minus_UBG_", COMP, ".pdf"),    fig_con,  width = 6, height = 3)
@@ -562,6 +629,30 @@ wilcox.test(axi.wb$log2tpm ~ axi.wb$sex_bias)
 tapply(axi.wb$log2tpm, axi.wb$sex_bias, summary)
 
 summary(mbg_ubg_x$log2tpm[mbg_ubg_x$group=="AXI_PG" & mbg_ubg_x$sex_bias=="UBG"])
+
+
+
+## 14.5b Forest: does the MBG - UBG gap differ between groups? (publication) ----
+diff_plot <- diff_df %>%
+  mutate(contrast    = str_remove_all(contrast, "MBG - UBG|\\(|\\)"),        # keep group names only
+         contrast    = str_squish(contrast),
+         contrast    = str_replace_all(contrast, setNames(grp_labels, names(grp_labels))),
+         contrast    = str_replace(contrast, " - ", " vs "),
+         significant = ifelse(sig == "ns", "Not significant", "Significant"),
+         sig         = ifelse(sig == "ns", "", sig))
+
+fig_diff_pub <- ggplot(diff_plot, aes(estimate, reorder(contrast, estimate), colour = significant)) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
+  geom_pointrange(aes(xmin = LCL, xmax = UCL), size = 0.4, linewidth = 0.7) +
+  geom_text(aes(x = UCL, label = sig), hjust = -0.3, size = 4.5, colour = "black") +
+  scale_colour_manual(values = c("Significant" = "firebrick", "Not significant" = "grey60")) +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.15))) +
+  labs(x = expression("Log"[2]*"(TPM + 1) MBG - UBG between populations"),
+       y = NULL, colour = NULL) +
+  theme_bw(base_size = 12) +
+  theme(axis.text = element_text(colour = "black"), legend.position = "right")
+
+ggsave(file.path(TM_DIR, "forest_gap_between_groups_pub.pdf"), fig_diff_pub, width = 8, height = 11)
 
 
 # GGBETWEENSTATSPLOT -----------------------------------------------------------
@@ -624,7 +715,7 @@ p_x_heat <- ggplot(mbg_X_gene_fig, aes(group, OG, fill = prop_detected)) +
   geom_text(aes(label = round(mean_log2tpm, 1)), size = 2.6) +
   scale_fill_gradient(low = "grey95", high = "steelblue", labels = scales::percent, limits = c(0, 1)) +
   labs(x = NULL, y = NULL, fill = "Replicates\nwith count > 0", title = "B",
-       caption = "Cell values: mean log2(TPM + 0.5); -1 = zero in all replicates") +
+       caption = "Cell values: mean log2(TPM + 1); 0 = zero in all replicates") +   # FIXED: PSEUDO = 1
   theme_classic(base_size = 12) +
   theme(axis.text.x = element_text(angle = 30, hjust = 1), axis.text.y = element_text(size = 7))
 p_x_heat
@@ -661,7 +752,7 @@ p_gon_mbg <- grouped_ggbetweenstats(
   point.args       = list(position = position_jitter(width = 0.15, height = 0),
                           alpha = 0.4, size = 1.5, stroke = 0),
   xlab             = "",
-  ylab             = "log2(mean TPM + 0.5)",
+  ylab             = "log2(mean TPM + 1)",   # FIXED: PSEUDO = 1
   package          = "ggsci",
   palette          = "nrc_npg",
   annotation.args  = list(title = "Gonads: male-biased genes"),
@@ -684,7 +775,7 @@ p_legs_mbg <- grouped_ggbetweenstats(
   point.args       = list(position = position_jitter(width = 0.15, height = 0),
                           alpha = 0.4, size = 1.5, stroke = 0),
   xlab             = "",
-  ylab             = "log2(mean TPM + 0.5)",
+  ylab             = "log2(mean TPM + 1)",   # FIXED: PSEUDO = 1
   package          = "ggsci",
   palette          = "nrc_npg",
   annotation.args  = list(title = "Legs: male-biased genes"),
@@ -702,7 +793,7 @@ library(glmmTMB)
 mod1 <- glmmTMB(log2tpm ~ sex_bias*population + (1|OG), ziformula=~1, data = dat_male)
 summary(mod1)
 Anova(mod1)
-emmeans()
+# emmeans()   # FIXED: empty call errors, specify e.g. emmeans(mod1, ~ sex_bias | population)
 
 
 
