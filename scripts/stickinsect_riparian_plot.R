@@ -32,21 +32,19 @@ rip_args <- list(
 
 # Style arguments, white background throughout
 style_args <- list(
-  braidAlpha      = 0.8,
-  chrFill         = "grey85",
-  chrBorderCol    = "grey85",
-  chrBorderLwd    = 0.1,
-  chrExpand       = 0.4,
-  chrLabFontSize  = 5,
-  chrLabFun       = function(x) gsub("chr|scaf|chromosome|scaffold|^lg|_|-", "", tolower(x)),
-  backgroundColor = "white",
-  addThemes       = ggplot2::theme(
+  braidAlpha     = 0.75,
+  chrFill        = "grey92",
+  chrBorderCol   = "grey60",
+  chrBorderLwd   = 0.2,
+  chrExpand      = 0.4,
+  chrLabFontSize = 4,
+  chrLabFun      = function(x) rep("", length(x)),  # no chromosome labels
+  addThemes      = ggplot2::theme(
     plot.background  = ggplot2::element_rect(fill = "white", colour = NA),
     panel.background = ggplot2::element_rect(fill = "white", colour = NA)
   ),
-  verbose         = FALSE
+  verbose        = FALSE
 )
-
 
 # 1. Base riparian (no manual inversions) ----
 
@@ -120,10 +118,21 @@ colour_args <- if (COLOUR_MODE == "soft") {
   list(highlightBed = x_bed, backgroundColor = "grey88")  # non-X braids in light grey
 }
 
-pdf("results/riparian_syntangle.pdf", width = 12, height = 8, useDingbats = FALSE)
+## Build plot on a throwaway device of the final size (bar heights depend on device size) ----
+pdf(NULL, width = 12, height = 8)
 ripDat <- do.call(plot_riparian, c(rip_args, style_args, colour_args,
                                    list(invertTheseChrs = inv_final)))
 dev.off()
+
+## Remove chromosome name layer ----
+p <- ripDat$plotData$ggplotObj
+is_chr_lab <- vapply(p$layers, function(l)
+  inherits(l$geom, "GeomText") && is.data.frame(l$data) && "chrLab" %in% names(l$data),
+  logical(1))
+p$layers <- p$layers[!is_chr_lab]
+
+ggplot2::ggsave("results/riparian_syntangle.pdf", p,
+                width = 12, height = 8, useDingbats = FALSE)
 
 
 

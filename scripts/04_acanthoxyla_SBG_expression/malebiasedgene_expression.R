@@ -521,25 +521,42 @@ y_lab <- expression(log[2]("TPM + 1"))
 raw_pts <- if (COMP == "response") mbg_ubg_x_pop else dplyr::filter(mbg_ubg_x_pop, log2tpm > 0)
 
 ## 14.3 Estimated means: MBG vs UBG per group -----------------------------------
+grp_labels <- c(AXI_PG = "AXI-PG", AXP_WB = "AXP", AXG = "AXG",
+                cli_female = "CLI (female)", cli_male = "CLI (male)")
+grp_order  <- c("AXI-PG", "AXP", "AXG", "CLI (female)", "CLI (male)")
+sbx_cols   <- c(UBG = "#E69F00", MBG = "steelblue")
 
-sig_pos <- emm_df %>%
-  dplyr::group_by(group) %>%
-  dplyr::summarise(y_pos = max(UCL) + 0.5) %>%
-  dplyr::left_join(dplyr::select(con_df, group, sig), by = "group")
+emm_plot <- emm_df %>%
+  mutate(group = factor(grp_labels[as.character(group)], levels = grp_order),
+         LCL0  = pmax(LCL, 0))                                    # CI truncated at 0 for display
+
+pts_plot <- raw_pts %>%
+  mutate(group = factor(grp_labels[as.character(group)], levels = grp_order))
+
+star_y <- max(pts_plot$log2tpm, na.rm = TRUE) + 0.4              # one height for all panels
+sig_plot <- con_df %>%
+  mutate(group = factor(grp_labels[as.character(group)], levels = grp_order),
+         sig   = ifelse(sig == "ns", "", sig))
 
 fig_emm <- ggplot() +
-  geom_jitter(data = raw_pts, aes(x = sex_bias, y = log2tpm, colour = sex_bias),
-              width = 0.15, height = 0, alpha = 0.3, size = 0.9) +
-  geom_pointrange(data = emm_df, aes(x = sex_bias, y = emmean, ymin = LCL, ymax = UCL),
-                  colour = "black", size = 0.6) +
-  geom_text(data = sig_pos, aes(x = 1.5, y = y_pos, label = sig),
-            size = 4.5, fontface = "bold") +
+  geom_jitter(data = pts_plot, aes(x = sex_bias, y = log2tpm, colour = sex_bias),
+              width = 0.15, height = 0, alpha = 0.4, size = 1) +
+  geom_pointrange(data = emm_plot, aes(x = sex_bias, y = emmean, ymin = LCL0, ymax = UCL),
+                  colour = "black", size = 0.5, linewidth = 0.7) +
+  geom_text(data = sig_plot, aes(x = 1.5, y = star_y, label = sig),
+            size = 5, fontface = "bold") +
+  scale_colour_manual(values = sbx_cols) +
+  scale_y_continuous(limits = c(0, star_y + 0.3), expand = expansion(mult = c(0.02, 0))) +
   facet_wrap(~ group, nrow = 1) +
-  labs(x = NULL, y = y_lab) +
+  labs(x = NULL, y = expression("Log"[2]*"(TPM + 1)")) +
   theme_bw(base_size = 12) +
-  theme(legend.position = "none")
-fig_emm
+  theme(legend.position  = "none",
+        strip.background = element_rect(fill = "grey90", colour = NA),
+        strip.text       = element_text(face = "bold"),
+        axis.text        = element_text(colour = "black"))
 
+fig_emm
+ggsave(file.path(TM_DIR, "emm_MBG_vs_UBG_X_gonads_pub.pdf"), fig_emm, width = 10, height = 4.5)
 
 ## 14.4 Forest: MBG - UBG per group -------------------------------------------
 
