@@ -62,16 +62,42 @@ run_pca <- function(counts, meta, title) {
 
 p_all <- run_pca(cli_counts, col_data, "C. hookeri - all samples")
 p_all
-ggsave("./RNAseq_DC/RNAseq_QC/PCA_CLI_allSamples.pdf", p_all, width = 8, height = 6)
+#ggsave("./RNAseq_DC/RNAseq_QC/PCA_CLI_allSamples.pdf", p_all, width = 8, height = 6)
 
 
 # 5. PCA: gonads, head and legs ------------------------------------------------
 
+run_pca_six <- function(counts, cdata, title) {
+  cdata <- cdata[colnames(counts), , drop = FALSE]   # match samples to counts
+  cdata$tissue_grp <- dplyr::case_when(
+    cdata$tissue %in% c("Testes", "Ovaries") ~ "Gonads",
+    cdata$tissue == "Head" ~ "Head",
+    cdata$tissue == "Legs" ~ "Legs")
+  cdata$tissue_grp <- factor(cdata$tissue_grp, levels = c("Head", "Legs", "Gonads"))
+  
+  dds <- DESeqDataSetFromMatrix(counts, cdata, design = ~ 1)
+  vsd <- vst(dds, blind = TRUE)
+  pca <- plotPCA(vsd, intgroup = c("sex", "tissue_grp"), returnData = TRUE)
+  pv  <- round(100 * attr(pca, "percentVar"))
+  
+  ggplot(pca, aes(PC1, PC2, colour = tissue_grp, shape = sex)) +
+    geom_point(size = 3.5, alpha = 0.9) +
+    scale_colour_manual(values = c(Head = "#0072B2", Legs = "#009E73", Gonads = "#D55E00"),
+                        name = "Tissue") +
+    scale_shape_manual(values = c(16, 17), name = "Sex") +
+    labs(title = title,
+         x = paste0("PC1 (", pv[1], "%)"), y = paste0("PC2 (", pv[2], "%)")) +
+     theme_bw(base_size = 13) +
+    theme(axis.text  = element_text(colour = "black"),
+          plot.title = element_text(face = "italic"))
+}
+
+## Plot ----
 keep <- rownames(col_data)[col_data$tissue %in% c("Testes", "Ovaries", "Head", "Legs")]
 
-p_six <- run_pca(cli_counts[, keep], col_data, "C. hookeri - gonads, head and legs")
+p_six <- run_pca_six(cli_counts[, keep], col_data, "C. hookeri - gonads, head and legs")
 p_six
-ggsave("./RNAseq_DC/RNAseq_QC/PCA_CLI_gonads_head_legs.pdf", p_six, width = 8, height = 6)
+#ggsave("./RNAseq_DC/RNAseq_QC/PCA_CLI_gonads_head_legs.pdf", p_six, width = 8, height = 6)
 
 
 

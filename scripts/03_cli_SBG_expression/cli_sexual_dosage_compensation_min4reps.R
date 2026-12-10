@@ -430,6 +430,116 @@ ov_test_long %>% mutate(TPM = ifelse(sex == "Female", Female, Male)) %>%
 
 
 
+# Combined DC figure (A4 landscape, 3 x 3) --------------------------------
+
+library(patchwork)
+
+## Colours and theme ----
+chr_cols <- c(Autosome = "#E08E45", X = "#7B5EA7")
+
+theme_dc <- theme(
+  plot.title  = element_text(size = 17, face = "bold", hjust = 0),
+  axis.title  = element_text(size = 15, face = "bold"),
+  axis.text   = element_text(size = 13, colour = "black"),
+  plot.margin = margin(15, 15, 5, 10)        # extra top margin for p labels
+)
+
+## P values: X vs autosome for log2TPM, BH across the six tests ----
+tpm_sets <- list(
+  Male_Head    = male_head_long,  Female_Head  = female_head_long,
+  Male_Leg     = male_legs_long,  Female_Leg   = female_legs_long,
+  Male_Gonad   = male_testes,     Female_Gonad = female_ov_test
+)
+
+tpm_stats <- imap_dfr(tpm_sets, ~ .x %>%
+                        wilcox_test(log2TPM ~ ChrType) %>%
+                        mutate(panel = .y)) %>%
+  mutate(padj = p.adjust(p, method = "BH"))
+
+tpm_stats   # check
+readr::write_tsv(tpm_stats, "./DC_plots/stats_log2TPM_XvsA_cli_sexual.tsv")
+
+## Plot function: one panel, X vs autosome ----
+plot_dc_panel <- function(df, value_col, ylab, title, padj) {
+  
+  y_col <- rlang::sym(value_col)
+  
+  # label: p[FDR-adj.] = x.xxe-xx
+  lab <- paste0("italic(p)[\"FDR-adj.\"]==\"",
+                formatC(padj, format = "e", digits = 2), "\"")
+  
+  ggbetweenstats(
+    data = df,
+    x = ChrType,
+    y = !!y_col,
+    type = "np",
+    plot.type = "boxviolin",
+    title = title,
+    xlab = "",
+    ylab = ylab,
+    results.subtitle = FALSE,
+    point.args = list(alpha = 0.3, size = 1,
+                      position = ggplot2::position_jitter(width = 0.08)),   # narrower jitter
+    violin.args = list(width = 0.5, alpha = 0.2, na.rm = TRUE),             # narrower violins
+    boxplot.args = list(width = 0.15, alpha = 0.5, na.rm = TRUE),
+    centrality.point.args = list(size = 3.5, colour = "darkred"),
+    centrality.label.args = list(size = 3.2, nudge_x = 0.38,               # smaller, pushed right
+                                 label.padding = 0.15, segment.linetype = 4,
+                                 min.segment.length = 0)
+  ) +
+    ggsignif::geom_signif(comparisons = list(c("Autosome", "X")),
+                          annotations = lab, parse = TRUE,
+                          tip_length = 0.01, textsize = 4.5, vjust = -0.2) +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.15))) +          # headroom for p label
+    coord_cartesian(clip = "off") +
+    scale_colour_manual(values = chr_cols) +
+    theme_dc
+}
+
+## Panels ----
+# row 1: head
+p1 <- plot_dc_panel(male_head_long,   "log2TPM", "log2(TPM)", "Male Head",
+                    tpm_stats$padj[tpm_stats$panel == "Male_Head"])
+p2 <- plot_dc_panel(female_head_long, "log2TPM", "log2(TPM)", "Female Head",
+                    tpm_stats$padj[tpm_stats$panel == "Female_Head"])
+p3 <- plot_dc_panel(head_log2TPM, "log2TPM_MvF", "log2(M/F TPM)", "Male to Female Ratio - Head",
+                    all_stats$padj[all_stats$comparison == "Head"])
+
+# row 2: legs
+p4 <- plot_dc_panel(male_legs_long,   "log2TPM", "log2(TPM)", "Male Leg",
+                    tpm_stats$padj[tpm_stats$panel == "Male_Leg"])
+p5 <- plot_dc_panel(female_legs_long, "log2TPM", "log2(TPM)", "Female Leg",
+                    tpm_stats$padj[tpm_stats$panel == "Female_Leg"])
+p6 <- plot_dc_panel(legs_log2TPM, "log2TPM_MvF", "log2(M/F TPM)", "Male to Female Ratio - Leg",
+                    all_stats$padj[all_stats$comparison == "Legs"])
+
+# row 3: gonads
+p7 <- plot_dc_panel(male_testes,    "log2TPM", "log2(TPM)", "Male Gonad",
+                    tpm_stats$padj[tpm_stats$panel == "Male_Gonad"])
+p8 <- plot_dc_panel(female_ov_test, "log2TPM", "log2(TPM)", "Female Gonad",
+                    tpm_stats$padj[tpm_stats$panel == "Female_Gonad"])
+p9 <- plot_dc_panel(ov_test_log2TPM, "log2TPM_MvF", "log2(M/F TPM)", "Male to Female Ratio - Gonad",
+                    all_stats$padj[all_stats$comparison == "Gonads"])
+
+## Combine and save ----
+# 16 x 11.3 in keeps the A4 landscape ratio; scales down evenly onto an A4 page
+p_dc <- (p1 | p2 | p3) /
+  (p4 | p5 | p6) /
+  (p7 | p8 | p9)
+
+ggsave("./DC_plots/DC_3x3_landscape.pdf", p_dc,
+       width = 16, height = 11.3, units = "in", device = cairo_pdf)
+
+
+
+
+
+
+
+
+
+
+
 
 
 
